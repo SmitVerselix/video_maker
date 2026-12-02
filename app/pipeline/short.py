@@ -226,16 +226,8 @@ def make_short(
 
     def build_posting_kit() -> None:
         try:
-            kit = make_posting_kit(script, post_language, gemini,
-                                   used_ai_images=any(a.source == "pollinations" for a in assets),
-                                   video_format=video_format, duration=total,
-                                   chapter_segments=chapter_segments(scenes, plans, intro_len) if long_form else None)
-            photo = _thumbnail_photo(assets)
-            png, jpg = make_thumbnail(folder, kit.thumbnail_top, kit.thumbnail_highlight,
-                                      Path(photo.path) if photo else None, grade=bool(photo and photo.source != "upload"),
-                                      size=THUMBNAIL_SIZE[video_format])
-            dump("posting.json", kit.to_dict())
-            (folder / "posting.md").write_text(to_markdown(kit), encoding="utf-8")
+            kit, jpg = write_posting_kit(folder, script, post_language, gemini, video_format, total,
+                                         scenes, plans, assets, intro_len)
             kit_box.update(kit=kit, thumbnail=jpg)
         except Exception as e:  # noqa: BLE001 - the video itself must still be delivered
             log.exception("Posting kit failed")
@@ -277,6 +269,50 @@ def make_short(
         "created": datetime.now().isoformat(timespec="seconds"),
     })
     return result
+
+
+def write_posting_kit(folder: Path, script: str, post_language: str, gemini: Gemini | None, video_format: str,
+                      total: float, scenes, plans: list[ScenePlan], assets: list[SceneAsset],
+                      intro_len: float) -> tuple[PostingKit, Path]:
+    """Make the posting kit + thumbnail and save posting.json, posting.md and thumbnail.png/jpg."""
+    kit = make_posting_kit(script, post_language, gemini,
+                           used_ai_images=any(a.source == "pollinations" for a in assets),
+                           video_format=video_format, duration=total,
+                           chapter_segments=chapter_segments(scenes, plans, intro_len) if video_format == "long" else None)
+    photo = _thumbnail_photo(assets)
+    _png, jpg = make_thumbnail(folder, kit.thumbnail_top, kit.thumbnail_highlight,
+                               Path(photo.path) if photo and Path(photo.path).exists() else None,
+                               grade=bool(photo and photo.source != "upload"), size=THUMBNAIL_SIZE[video_format])
+    (folder / "posting.json").write_text(json.dumps(kit.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
+    (folder / "posting.md").write_text(to_markdown(kit), encoding="utf-8")
+    return kit, jpg
+
+
+def rebuild_posting_kit(folder: Path, post_language: str | None = None, gemini: Gemini | None = None) -> PostingKit:
+    """Make the posting kit + thumbnail again for a finished video (e.g. after Gemini was busy),
+    from the files saved with it. The video itself is not re-rendered."""
+    from app.render.graphics import GraphicSpec
+
+    script = (folder / "script.txt").read_text(encoding="utf-8").strip()
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    rows = json.loads((folder / "scenes.json").read_text(encoding="utf-8"))
+    from app.pipeline.scenes import Scene
+
+    scenes = [Scene(**r["scene"]) for r in rows]
+    plans, assets = [], []
+    for r in rows:
+        plan = dict(r["plan"])
+        plan["graphic"] = GraphicSpec.from_dict(plan.get("graphic"))
+        plans.append(ScenePlan(**plan))
+        asset = dict(r["asset"])
+        asset["graphic"] = GraphicSpec.from_dict(asset.get("graphic"))
+        assets.append(SceneAsset(**asset))
+    video_format = meta.get("format", "short")
+    intro_len = float(theme().get("branding", {}).get("intro_seconds", 1.0)) if meta.get("options", {}).get("intro") else 0.0
+    gemini = gemini if gemini is not None else Gemini.from_settings()
+    kit, _ = write_posting_kit(folder, script, post_language or meta.get("post_language") or "hinglish", gemini,
+                               video_format, float(meta.get("duration") or 0), scenes, plans, assets, intro_len)
+    return kit
 
 
 MIN_FREE_GB = {"short": 1.0, "long": 3.0}

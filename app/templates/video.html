@@ -126,7 +126,7 @@
       catch (e) { alert(e.message); posted.checked = !posted.checked; }
     };
     side.append(el("label", { className: "posted-toggle" }, posted, "I've posted this on YouTube"));
-    if (state.has_thumbnail) side.append(el("img", { className: "thumb", src: `/media/${VIDEO_ID}/thumbnail.jpg`, alt: "Thumbnail" }));
+    if (state.has_thumbnail) side.append(el("img", { className: "thumb", src: `/media/${VIDEO_ID}/thumbnail.jpg?v=${state.thumbBust || 0}`, alt: "Thumbnail" }));
     if (long) left.append(side);
 
     const right = el("div", {});
@@ -134,8 +134,19 @@
       right.append(el("div", { className: "card warn-box" }, el("strong", { textContent: "Check these" }),
         el("ul", {}, ...state.warnings.map((w) => el("li", { textContent: w })))));
     }
+    const regen = el("button", { type: "button", className: "copy", textContent: "↻ Regenerate titles & thumbnail" });
+    regen.onclick = async () => {
+      regen.disabled = true; regen.textContent = "Writing… (about 10 s)";
+      try {
+        const res = await api(`/api/videos/${VIDEO_ID}/posting`, { method: "POST" });
+        state = { ...state, ...res, thumbBust: Date.now() };
+        render();
+        if (res.posting_source !== "gemini") alert("Gemini is still busy, so this was written offline again. Try again in a minute.");
+      } catch (e) { alert(e.message); regen.disabled = false; regen.textContent = "↻ Regenerate titles & thumbnail"; }
+    };
     if (p) {
       const kit = el("div", { className: "card" });
+      kit.append(el("div", { style: "display:flex; justify-content:flex-end; margin-bottom:12px" }, regen));
       kit.append(field("Title", "pick one · max 100 characters",
         el("ul", { className: "titles" }, ...p.titles.map((t) => el("li", {}, el("span", { textContent: t }), copyButton(t))))));
       kit.append(field("Description", p.chapters && p.chapters.length ? "chapters + hashtags included" : "hashtags included at the end",
@@ -148,7 +159,7 @@
         el("ul", { className: "checklist", style: "margin-top:10px" }, ...p.checklist.map((c) => el("li", { innerHTML: c.replace(/[&<>]/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[m]).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>") })))));
     } else {
       right.append(el("div", { className: "card warn-box" }, el("strong", { textContent: "No posting kit for this video" }),
-        el("p", { className: "muted", textContent: "It was made before Phase 5 or the posting kit failed. Click “Make again” to get one." })));
+        el("p", { className: "muted", textContent: "It was made before Phase 5 or the posting kit failed." }), regen));
     }
     if (state.script) {
       right.append(el("details", { className: "card script" }, el("summary", { textContent: "Script" }),

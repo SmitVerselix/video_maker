@@ -171,3 +171,70 @@ def test_friendly_error_messages(exc, needle):
     from app.jobs import _friendly
 
     assert needle in _friendly(exc)
+
+
+def test_gemini_retries_overload_on_same_model_but_moves_on_after_timeout(monkeypatch):
+    import httpx
+
+    from app.services import http as http_mod
+    from app.services.gemini import Gemini
+
+    monkeypatch.setattr(http_mod.time, "sleep", lambda s: None)
+    calls = []
+    answers = {"busy": iter([503, 200]), "slow": iter(["timeout"])}
+
+    def handler(req):
+        model = req.url.path.split("/models/")[1].split(":")[0]
+        calls.append(model)
+        a = next(answers[model], 200)
+        if a == "timeout":
+            raise httpx.ReadTimeout("slow", request=req)
+        if a != 200:
+            return httpx.Response(a, text="overloaded")
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]})
+
+    g = Gemini(api_key="k", client=httpx.Client(transport=httpx.MockTransport(handler)), cache_file=None)
+    g._working = ["busy"]
+    assert g.generate_json("x", {}) == {"ok": True} and calls == ["busy", "busy"]  # 503 retried on the same model
+    calls.clear()
+    g._working = ["slow", "busy"]
+    assert g.generate_json("x", {}) == {"ok": True} and calls == ["slow", "busy"]  # timeout → next model, no retry
+
+
+def test_regenerate_posting_kit_api(tmp_path, monkeypatch):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from app import config, jobs, library
+    from app.main import app
+    from app.services.gemini import Gemini
+
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path / "output")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(jobs, "submit", lambda vid: None)
+    monkeypatch.setattr(Gemini, "from_settings", classmethod(lambda cls: None))  # offline kit
+    vid = "20261202-150000-abcd"
+    folder = library.videos_dir() / vid
+    folder.mkdir(parents=True)
+    (folder / "script.txt").write_text("MrBeast इतना बड़ा YouTuber कैसे बना? सवाल ये है।", encoding="utf-8")
+    (folder / "meta.json").write_text(json.dumps({"format": "short", "post_language": "hinglish", "duration": 30,
+                                                  "options": {"intro": True}}))
+    scene = {"id": 0, "start": 0.0, "end": 30.0, "text": "MrBeast"}
+    graphic = GraphicSpec(headline="MrBeast").to_dict()
+    (folder / "scenes.json").write_text(json.dumps([{
+        "scene": scene,
+        "plan": {"scene_id": 0, "visual": "graphic", "search_query": "q", "image_prompt": "p", "graphic": graphic,
+                 "upload": None, "source": "offline"},
+        "asset": {"scene_id": 0, "kind": "graphic", "path": None, "graphic": graphic, "source": "graphic",
+                  "credit": "", "note": ""}}]))
+    (folder / "video.mp4").write_bytes(b"x")
+    library.create(vid, status="done")
+    with TestClient(app, base_url="http://127.0.0.1:8000") as c:
+        r = c.post(f"/api/videos/{vid}/posting", headers={"X-Voidrush": "1"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["posting"]["titles"] and body["posting_source"] == "offline"
+        assert (folder / "thumbnail.jpg").exists() and (folder / "posting.md").exists()
+        assert library.get(vid).title == body["posting"]["titles"][0]
+        assert c.post(f"/api/videos/{vid}/posting").status_code == 415  # needs our header

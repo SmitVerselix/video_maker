@@ -137,9 +137,11 @@ class Gemini:
 
     # ----- requests -----
     def _call(self, model: str, body: dict, timeout: float = CALL_TIMEOUT, attempts: int = 2) -> dict:
+        # Overloaded (503) / rate-limited (429): wait and retry the same model. A timeout moves on
+        # to the next model at once, so a hanging model never stalls a video.
         resp = request_with_retry(self.client, "POST", f"{API}/models/{model}:generateContent", json=body,
                                   headers=self._headers(), service=f"Gemini ({model})",
-                                  attempts=attempts, backoff=2.0, timeout=timeout)
+                                  attempts=attempts, backoff=3.0, timeout=timeout, retry_timeouts=False)
         return resp.json()
 
     def generate_json(
@@ -167,7 +169,7 @@ class Gemini:
         errors = []
         for model in self.working_models()[:3]:
             try:
-                data = self._call(model, body, attempts=1)
+                data = self._call(model, body, attempts=3)  # 503/429 retried after 3 s and 6 s
             except ServiceError as e:
                 errors.append(str(e)[:200])
                 with self._lock:  # move the failing model to the back for this session

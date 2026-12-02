@@ -32,13 +32,19 @@ def request_with_retry(
     attempts: int = 3,
     backoff: float = 2.0,
     service: str = "service",
+    retry_timeouts: bool = True,
     **kwargs,
 ) -> httpx.Response:
-    """Send a request, retrying network errors and 429/5xx responses."""
+    """Send a request, retrying network errors and 429/5xx responses.
+    ``retry_timeouts=False``: give up at once on a timeout (the caller has a faster fallback)."""
     last: str = ""
     for attempt in range(attempts):
         try:
             resp = client.request(method, url, **kwargs)
+        except httpx.TimeoutException as e:
+            last = f"{type(e).__name__}: {e}"
+            if not retry_timeouts:
+                break
         except httpx.HTTPError as e:
             last = f"{type(e).__name__}: {e}"
         else:

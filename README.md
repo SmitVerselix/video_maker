@@ -94,7 +94,7 @@ Without keys everything still works: visuals are planned offline using free phot
 
 ## Speed
 
-Frames are drawn in several processes at once (about one per CPU core, max 6) and joined without re-encoding. Set **Render speed** on the Settings page to choose the number yourself; `1` turns it off (useful if the computer gets hot). If the parallel path ever fails, the video is rendered in a single process instead.
+Frames are drawn in several processes at once (about one per CPU core, max 6) and joined without re-encoding. Measured on a 6-core Intel i5 with other apps open: a 60-second Short renders in ~76 s instead of ~130 s single-process, and a 5½-minute long video takes roughly 2× its length. Set **Render speed** on the Settings page to choose the number yourself; `1` turns it off (useful if the computer gets hot). If the parallel path ever fails, the video is rendered in a single process instead.
 
 ## Troubleshooting
 
@@ -102,7 +102,7 @@ Frames are drawn in several processes at once (about one per CPU core, max 6) an
 |---|---|
 | "The voice service didn't respond" | Edge TTS needs internet. It retries 3 times automatically; check your connection and click **Try again**. |
 | "Only N GB free on this disk" | Delete old videos from the **Library** (each Short is ~10 MB, long videos more) or free up space. |
-| Visuals look generic / titles written offline | Add or test your Gemini key on **Settings → Test keys**. |
+| Visuals look generic / titles written offline | Add or test your Gemini key on **Settings → Test keys**. If Gemini was just busy, click **↻ Regenerate titles & thumbnail** on the video page (no re-render needed). |
 | Hindi text looks broken | Run `.venv/bin/python scripts/check_hindi_text.py` and open `output/checks/hindi_text.png`. The green rows must look right. |
 | Anything else | **Status** page → *Test online services*, or `.venv/bin/python -m app.doctor --online`. |
 

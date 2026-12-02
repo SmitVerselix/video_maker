@@ -233,6 +233,27 @@ def set_posted_api(video_id: str, body: PostedUpdate):
     return library.get(video_id).to_dict()
 
 
+@app.post("/api/videos/{video_id}/posting", dependencies=[Depends(same_origin)])
+def regenerate_posting_api(video_id: str):
+    """Make the titles, description, tags and thumbnail again without re-rendering the video."""
+    from app.pipeline.short import rebuild_posting_kit
+
+    v = _get_or_404(video_id)
+    if v.status != "done":
+        raise HTTPException(409, "The video isn't finished yet.")
+    if not all((v.folder / f).exists() for f in ("script.txt", "meta.json", "scenes.json")):
+        raise HTTPException(400, "This video was made by an older version; click Make again instead.")
+    try:
+        kit = rebuild_posting_kit(v.folder)
+    except Exception as e:  # noqa: BLE001 - show the reason on the page
+        raise HTTPException(500, f"Couldn't make the posting kit: {str(e)[:300]}") from e
+    if kit.titles:
+        library.update(video_id, title=kit.titles[0])
+    details = _video_details(library.get(video_id))
+    details["posting_source"] = kit.source
+    return details
+
+
 @app.post("/api/videos/{video_id}/retry", dependencies=[Depends(same_origin)])
 def retry_api(video_id: str):
     v = _get_or_404(video_id)
