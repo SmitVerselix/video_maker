@@ -50,5 +50,23 @@
     "music_gap_boost_db": 7,
     "sfx_db": -7,
     "music_feature_db": -5
+  },
+  "posting": {
+    "language": "hinglish",
+    "category": "Entertainment",
+    "hashtags": [
+      "#Shorts",
+      "#VOIDRUSH"
+    ],
+    "instagram_hashtags": [
+      "#VOIDRUSH",
+      "#Reels"
+    ],
+    "tags": [
+      "voidrush"
+    ],
+    "description_footer": [
+      "🔔 Follow VOIDRUSH for daily internet stories"
+    ]
   }
 }

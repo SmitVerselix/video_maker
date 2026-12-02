@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
@@ -18,6 +20,7 @@ from app.media import media_duration
 from app.pipeline.align import CaptionWord, align, clean_script
 from app.pipeline.captions import CaptionRenderer, group_words
 from app.pipeline.planner import ScenePlan, allowed_visuals, plan_scenes
+from app.pipeline.posting import LANGUAGES, PostingKit, make_posting_kit, to_markdown
 from app.pipeline.scenes import split_scenes
 from app.pipeline.transliterate import to_roman
 from app.pipeline.tts import synthesize
@@ -25,8 +28,11 @@ from app.pipeline.visuals import SceneAsset, VisualResolver
 from app.render.background import MotionBackdrop
 from app.render.branding import IntroSting, OutroCTA, ProgressBar, Watermark
 from app.render.scene_track import SceneTrack
+from app.render.thumbnail import make_thumbnail
 from app.render.writer import render_video
 from app.services.gemini import Gemini
+
+log = logging.getLogger(__name__)
 
 StageFn = Callable[[str, float], None]  # (stage name, overall progress 0..1)
 
@@ -68,6 +74,8 @@ class ShortResult:
     assets: list[SceneAsset]
     render_seconds: float
     warnings: list[str]
+    posting: PostingKit | None = None
+    thumbnail: Path | None = None
 
 
 def _roman_headlines(headlines: list[str], gemini: Gemini | None) -> list[str]:
@@ -102,6 +110,7 @@ def make_short(
     gemini: Gemini | None = None,
     resolver: VisualResolver | None = None,
     options: VideoOptions | None = None,
+    post_language: str | None = None,
 ) -> ShortResult:
     script = clean_script(script)
     if not script:
@@ -110,6 +119,9 @@ def make_short(
         raise ValueError(f"caption_script must be one of {CAPTION_SCRIPTS}")
     voice = voice or get_settings().default_voice
     options = options or VideoOptions.from_theme()
+    post_language = post_language or theme().get("posting", {}).get("language", "hinglish")
+    if post_language not in LANGUAGES:
+        raise ValueError(f"post_language must be one of {list(LANGUAGES)}")
     gemini = gemini if gemini is not None else Gemini.from_settings()
     folder = out_dir or OUTPUT_DIR / "videos" / datetime.now().strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True, exist_ok=True)
@@ -195,7 +207,27 @@ def make_short(
     audio_path = mix(folder / "mix.wav", total, voice_path, voice_offset=intro_len, music=music,
                      events=events, levels=levels, feature_ranges=features)
 
-    # 6. Render: intro → scenes + captions → outro, with watermark and progress bar
+    # 6. Posting kit + thumbnail, in the background while the video renders
+    kit_box: dict = {}
+
+    def build_posting_kit() -> None:
+        try:
+            kit = make_posting_kit(script, post_language, gemini,
+                                   used_ai_images=any(a.source == "pollinations" for a in assets))
+            photo = _thumbnail_photo(assets)
+            png, jpg = make_thumbnail(folder, kit.thumbnail_top, kit.thumbnail_highlight,
+                                      Path(photo.path) if photo else None, grade=bool(photo and photo.source != "upload"))
+            dump("posting.json", kit.to_dict())
+            (folder / "posting.md").write_text(to_markdown(kit), encoding="utf-8")
+            kit_box.update(kit=kit, thumbnail=jpg)
+        except Exception as e:  # noqa: BLE001 - the video itself must still be delivered
+            log.exception("Posting kit failed")
+            kit_box["error"] = str(e)
+
+    kit_thread = threading.Thread(target=build_posting_kit, name="posting-kit", daemon=True)
+    kit_thread.start()
+
+    # 7. Render: intro → scenes + captions → outro, with watermark and progress bar
     captions = CaptionRenderer(group_words(caption_words), size)
     backdrop = MotionBackdrop(size)
     intro = IntroSting(size, backdrop, intro_len) if intro_len else None
@@ -224,13 +256,19 @@ def make_short(
                              progress=lambda p: stage("render", _P["render"] + (1 - _P["render"]) * p))
     finally:
         track.close()
+    kit_thread.join(timeout=180)
+    if "error" in kit_box or "kit" not in kit_box:
+        warnings.append(f"Posting kit could not be made: {kit_box.get('error', 'timed out')}")
+    elif kit_box["kit"].source != "gemini":
+        warnings.append("Posting kit was written offline (no Gemini): check the titles before posting.")
     stage("done", _P["done"])
 
     credits = sorted({a.credit for a in assets if a.credit})
-    result = ShortResult(folder, video, total, caption_words, assets, time.monotonic() - started, warnings)
+    result = ShortResult(folder, video, total, caption_words, assets, time.monotonic() - started, warnings,
+                         kit_box.get("kit"), kit_box.get("thumbnail"))
     dump("meta.json", {
         "voice": voice, "caption_script": caption_script, "duration": round(total, 2),
-        "options": asdict(options), "sound_effects": len(events),
+        "options": asdict(options), "sound_effects": len(events), "post_language": post_language,
         "words": len(words), "scenes": len(scenes),
         "visual_sources": {src: sum(a.source == src for a in assets) for src in sorted({a.source for a in assets})},
         "gemini_model": gemini.model_in_use if gemini else None,
@@ -239,6 +277,16 @@ def make_short(
         "created": datetime.now().isoformat(timespec="seconds"),
     })
     return result
+
+
+def _thumbnail_photo(assets: list[SceneAsset]) -> SceneAsset | None:
+    """Background for the thumbnail: the user's own image first, then a library photo, then an AI image."""
+    images = [a for a in assets if a.kind == "image" and a.path]
+    for source in ("upload", "openverse", "pollinations"):
+        for a in images:
+            if a.source == source:
+                return a
+    return images[0] if images else None
 
 
 def _sound_effects(scenes, assets, track: SceneTrack, intro_len: float, content: float,

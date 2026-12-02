@@ -156,7 +156,7 @@ video_maker/
 | Instagram caption | Caption + up to ~15 niche hashtags |
 | Thumbnail | Shorts: 1080×1920 cover design. Long-form: 1280×720. Big text, purple/black VOIDRUSH style |
 
-Note: for Shorts, YouTube has often only allowed picking a frame from the video rather than uploading a custom image. The plan includes an option to bake the cover design in as a frame. Phase 5 will check what YouTube currently allows.
+Checked in Phase 5 (YouTube Help, Dec 2026): custom Shorts thumbnails can be uploaded in YouTube Studio on a computer (Content → Shorts → Thumbnail → Upload file) by verified channels; 9:16 JPG/PNG. Up to 3 description hashtags show above the title; more than 60 hashtags makes YouTube ignore them all. Realistic AI content must be disclosed; the checklist advises per video.
 
 ---
 
@@ -190,7 +190,7 @@ Measured in Phase 4 (Intel i5-10400, no GPU): a 60 sec Short with photos, motion
 | 2 ✅ | **Core Short** — script → Edge TTS → word-highlight captions → plain branded background → 1080×1920 MP4 | A 60–90 sec Short with synced captions plays correctly |
 | 3 ✅ | **Visuals** — scenes planned by Gemini (auto-picks a working free model): free CC0/public-domain photos from Openverse (brand colour grade, framed layout for wide photos), 7 motion-graphic templates (headline, stat, question, list, versus, timeline, kinetic) with Material Icons, your uploads, Roman Hinglish captions; optional stock video (Pexels/Pixabay) and AI images (Pollinations); never shows numbers that aren't in the script | Every scene gets a relevant visual automatically |
 | 4 ✅ | **Audio + branding** — original synth music made in code (key/tempo/chords vary per video), code-made SFX (whoosh on cuts, impact intro, pops on graphic beats, riser into the closing question), music ducks under the voice and plays up in intro/outro, −14 LUFS; VOIDRUSH wordmark (or your assets/brand/logo.png), 1 s intro sting, 2 s FOLLOW end card, corner watermark, top progress bar; every element switchable (theme.json or --no-intro/--no-outro/--no-music/--no-sfx/--no-watermark/--no-progress) | Finished-looking Short in VOIDRUSH style |
-| 5 | **Posting kit** — Gemini metadata (per-video language), thumbnail generator, Instagram caption | All copy fields + thumbnail produced |
+| 5 ✅ | **Posting kit** — Gemini writes 3 titles, description, hashtags, tags, pinned comment and Instagram caption in Hinglish / Hindi / mixed (per video); code enforces ≤100-char titles with ≤1 emoji, 3–5 hashtags (#Shorts #VOIDRUSH first), tags within 500 chars, and no numbers that aren't in the script; offline fallback; 1080×1920 thumbnail (video photo + bold text + purple pill + logo, safe for the 4:5 feed crop); YouTube Studio checklist incl. AI-disclosure advice; runs in parallel with rendering | All copy fields + thumbnail produced |
 | 6 | **Web app + library** — Generate page with progress, video page with copy buttons, library with Posted toggle, settings | Full flow in the browser: paste → download → copy |
 | 7 | **Long-form 16:9** — 1920×1080 layout, bottom subtitle style, `.srt` export, horizontal stock, longer-script scene planning | A 5–10 min horizontal video renders correctly |
 | 8 | **Hardening** — parallel rendering across CPU cores (renders are ~2× real time on a 6-core laptop), tests, error messages, retries, clean install test on Mac + Windows + Linux, README | A fresh clone works on all three OSes |

@@ -25,6 +25,8 @@ def main() -> int:
                     help="caption script: as written (devanagari) or Roman Hinglish")
     ap.add_argument("--media", type=Path, nargs="*", default=[],
                     help="your own images/clips; each is placed in the scene it fits best")
+    ap.add_argument("--post-language", choices=["hinglish", "hindi", "mixed"],
+                    help="language of the title/description/etc. (default from theme.json)")
     for flag, what in (("intro", "1 s logo intro"), ("outro", "follow end card"), ("music", "background music"),
                        ("sfx", "sound effects"), ("watermark", "corner logo"), ("progress", "progress bar")):
         ap.add_argument(f"--no-{flag}", action="store_true", help=f"leave out the {what}")
@@ -53,7 +55,8 @@ def main() -> int:
         music=False if args.no_music else None, sfx=False if args.no_sfx else None,
         watermark=False if args.no_watermark else None, progress_bar=False if args.no_progress else None)
     result = make_short(text, voice=args.voice, out_dir=args.out, on_stage=on_stage,
-                        caption_script=args.captions, uploads=args.media, options=options)
+                        caption_script=args.captions, uploads=args.media, options=options,
+                        post_language=args.post_language)
     sources: dict[str, int] = {}
     for a in result.assets:
         sources[a.source] = sources.get(a.source, 0) + 1
@@ -61,6 +64,10 @@ def main() -> int:
     print(f"Length:   {result.duration:.1f}s · {len(result.words)} words · {len(result.assets)} scenes")
     print("Visuals:  " + ", ".join(f"{n} {s}" for s, n in sorted(sources.items())))
     print(f"Took:     {result.render_seconds:.0f}s")
+    if result.posting:
+        print(f"Title:    {result.posting.titles[0] if result.posting.titles else '-'}")
+        print(f"Posting:  {result.folder / 'posting.md'}  (titles, description, tags, comment, Instagram)")
+        print(f"Thumb:    {result.thumbnail}")
     for w in result.warnings:
         print(f"WARNING:  {w}")
     return 0
