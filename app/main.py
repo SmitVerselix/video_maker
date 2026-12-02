@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -69,6 +69,7 @@ def _defaults() -> dict:
     s = get_settings()
     b, a = theme().get("branding", {}), theme().get("audio", {})
     return {
+        "script": "", "video_format": "short", "uploads": [],
         "voice": s.default_voice, "voice_speed": s.voice_speed, "caption_script": s.default_caption_script,
         "post_language": s.default_post_language,
         "options": {"intro": b.get("intro", True), "outro": b.get("outro", True), "music": a.get("music", True),
@@ -77,12 +78,53 @@ def _defaults() -> dict:
     }
 
 
+def _existing_uploads(folder: Path) -> list[dict]:
+    """The user's files saved with a video, for showing (and keeping) on the Make again form."""
+    up = folder / "uploads"
+    if not up.is_dir():
+        return []
+    out = []
+    for f in sorted(up.iterdir()):
+        if f.is_file() and f.suffix.lower() in IMAGE_EXTS | VIDEO_EXTS:
+            label = re.sub(r"^\d+-", "", f.name)
+            out.append({"name": f.name, "label": label, "size": f.stat().st_size,
+                        "kind": "video" if f.suffix.lower() in VIDEO_EXTS else "image"})
+    return out
+
+
+def _prefill(v: library.Video) -> dict:
+    """Everything a previous video was made with, so Make again starts from it.
+    Order of truth: today's defaults < what the video actually used (meta.json) < what was asked (request.json)."""
+    d = _defaults()
+    meta = _read_json(v.folder / "meta.json") or {}
+    req = _read_json(v.folder / "request.json") or {}
+    used = {"voice": meta.get("voice"), "voice_speed": meta.get("voice_speed"),
+            "caption_script": meta.get("caption_script"), "post_language": meta.get("post_language"),
+            "video_format": meta.get("format") or v.format}
+    asked = {k: req.get(k) for k in ("voice", "voice_speed", "caption_script", "post_language", "video_format")}
+    for source in (used, asked):
+        d.update({k: val for k, val in source.items() if val not in (None, "")})
+    d["options"] = {**d["options"], **(meta.get("options") or {}), **(req.get("options") or {})}
+    d["options"] = {k: bool(d["options"].get(k, True)) for k in OPTION_KEYS}
+    try:
+        script_file = (v.folder / "script.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        script_file = ""
+    d["script"] = req.get("script") or script_file
+    d["uploads"] = _existing_uploads(v.folder)
+    return d
+
+
 # ---------- pages ----------
 
 @app.get("/", response_class=HTMLResponse)
-def generate_page(request: Request):
+def generate_page(request: Request, source_id: str | None = Query(None, alias="from")):
+    """The Generate page; with ?from=<video id> it is pre-filled from that video (Make again)."""
     s = get_settings()
-    return _page(request, "generate.html", "generate", width=860, voices=VOICES, languages=LANGUAGES, defaults=_defaults(),
+    source = library.get(source_id) if source_id else None
+    defaults = _prefill(source) if source else _defaults()
+    return _page(request, "generate.html", "generate", width=860, voices=VOICES, languages=LANGUAGES, defaults=defaults,
+                 source=source.to_dict() if source else None,
                  max_chars=MAX_SCRIPT_CHARS, max_uploads=MAX_UPLOADS, has_gemini=bool(s.gemini_api_key),
                  accept=",".join(sorted(IMAGE_EXTS | VIDEO_EXTS)))
 
@@ -161,6 +203,8 @@ async def create_video(
     options: str = Form("{}"),
     video_format: str = Form("short"),
     voice_speed: int | None = Form(None),
+    reuse_from: str = Form(""),
+    keep_uploads: str = Form("[]"),
     media: list[UploadFile] = File(default_factory=list),
 ):
     script = script.strip()
@@ -183,14 +227,32 @@ async def create_video(
     except (json.JSONDecodeError, AttributeError):
         return JSONResponse({"error": "Invalid options."}, status_code=400)
     files = [f for f in media if f.filename]
-    if len(files) > MAX_UPLOADS:
+    # Make again: files kept from the previous video (only names that really exist in its uploads folder)
+    kept: list[Path] = []
+    if reuse_from:
+        previous = library.get(reuse_from)
+        if previous is None:
+            return JSONResponse({"error": "The video you're making again no longer exists."}, status_code=400)
+        try:
+            wanted = {str(n) for n in json.loads(keep_uploads or "[]")}
+        except (json.JSONDecodeError, TypeError):
+            return JSONResponse({"error": "Invalid list of kept files."}, status_code=400)
+        kept = [previous.folder / "uploads" / u["name"] for u in _existing_uploads(previous.folder)
+                if u["name"] in wanted]
+    if len(files) + len(kept) > MAX_UPLOADS:
         return JSONResponse({"error": f"Too many files (max {MAX_UPLOADS})."}, status_code=400)
 
     video_id = library.new_id()
     folder = library.videos_dir() / video_id
     saved: list[str] = []
+    for i, src in enumerate(kept, start=1):
+        original = re.sub(r"^\d+-", "", src.name)  # drop the old position number
+        name = f"{i:02d}-{original}"
+        (folder / "uploads").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, folder / "uploads" / name)
+        saved.append(name)
     try:
-        for i, f in enumerate(files, start=1):
+        for i, f in enumerate(files, start=len(kept) + 1):
             name = _safe_name(i, f.filename)
             if name is None:
                 raise ValueError(f"{f.filename}: only images ({', '.join(sorted(IMAGE_EXTS))}) and videos "

@@ -79,19 +79,26 @@
   function renderActions() {
     const box = document.getElementById("actions"); box.replaceChildren();
     if (state.status === "done" || state.status === "failed") {
-      const again = el("button", { type: "button", className: "secondary", textContent: state.status === "failed" ? "Try again" : "Make again" });
-      again.onclick = async () => {
-        again.disabled = true;
-        try { location.href = (await api(`/api/videos/${VIDEO_ID}/retry`, { method: "POST" })).url; }
-        catch (e) { alert(e.message); again.disabled = false; }
-      };
+      // Make again opens the Generate page pre-filled with this video's script and settings, ready to edit
+      const edit = el("a", { className: "btn secondary", href: `/?from=${encodeURIComponent(VIDEO_ID)}`,
+                             textContent: state.status === "failed" ? "Edit & try again" : "Make again" });
+      box.append(edit);
+      if (state.status === "failed") {  // one click, same settings
+        const again = el("button", { type: "button", className: "secondary", textContent: "Try again" });
+        again.onclick = async () => {
+          again.disabled = true;
+          try { location.href = (await api(`/api/videos/${VIDEO_ID}/retry`, { method: "POST" })).url; }
+          catch (e) { alert(e.message); again.disabled = false; }
+        };
+        box.append(again);
+      }
       const del = el("button", { type: "button", className: "danger", textContent: "Delete" });
       del.onclick = async () => {
         if (!confirm("Delete this video and all its files? This can't be undone.")) return;
         try { await api(`/api/videos/${VIDEO_ID}`, { method: "DELETE" }); location.href = "/library"; }
         catch (e) { alert(e.message); }
       };
-      box.append(again, del);
+      box.append(del);
     }
   }
 

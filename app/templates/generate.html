@@ -30,16 +30,22 @@
   #msg.FAIL { color:var(--fail); }
 {% endblock %}
 {% block content %}
+  {% if source %}
+  <h1>Make again</h1>
+  <p class="tag">Based on <a href="/videos/{{ source.id }}">{{ source.title or "your previous video" }}</a>.
+    Change anything you like (script, format, voice, clips, languages), or just click the button to make it again with the same settings.
+  {% else %}
   <h1>Make a Short</h1>
   <p class="tag">Paste the Hindi voiceover script. You'll get the video, thumbnail and everything to post it.
+  {% endif %}
     {% if not has_gemini %}<br><span class="WARN">No Gemini key yet: visuals and titles will be planned offline. Add it in <a href="/settings">Settings</a> for much better results.</span>{% endif %}</p>
 
   <form id="form" autocomplete="off">
     <div class="card">
       <label class="h">Format</label>
       <div class="seg" style="max-width:520px">
-        <label><input type="radio" name="video_format" value="short" checked><span>Short · 9:16 vertical</span></label>
-        <label><input type="radio" name="video_format" value="long"><span>Long video · 16:9</span></label>
+        <label><input type="radio" name="video_format" value="short" {{ 'checked' if defaults.video_format != 'long' }}><span>Short · 9:16 vertical</span></label>
+        <label><input type="radio" name="video_format" value="long" {{ 'checked' if defaults.video_format == 'long' }}><span>Long video · 16:9</span></label>
       </div>
       <p class="note" id="format-note" style="margin:10px 0 0"></p>
     </div>
@@ -47,7 +53,7 @@
     <div class="card">
       <label class="h" for="script">Voiceover script</label>
       <textarea id="script" name="script" maxlength="{{ max_chars }}" required
-                placeholder="Jimmy Donaldson, जिन्हें दुनिया MrBeast के नाम से जानती है। …"></textarea>
+                placeholder="Jimmy Donaldson, जिन्हें दुनिया MrBeast के नाम से जानती है। …">{{ defaults.script }}</textarea>
       <div class="meta"><span id="count">0 words</span><span id="estimate"></span></div>
     </div>
 
@@ -102,7 +108,7 @@
     </div>
 
     <div class="go">
-      <button type="submit" id="go">Generate video</button>
+      <button type="submit" id="go">{{ "Make video again" if source else "Generate video" }}</button>
       <span id="msg" class="note">A Short takes about 2 minutes. You can keep using your computer meanwhile.</span>
     </div>
   </form>
@@ -151,17 +157,23 @@
   // ---- uploads ----
   const drop = document.getElementById("drop"), input = document.getElementById("media"), list = document.getElementById("files");
   let files = [];
+  // Make again: files from the previous video, kept unless removed here
+  let kept = {{ defaults.uploads | tojson }};
+  const SOURCE_ID = {{ (source.id if source else "") | tojson }};
+  function fileItem(label, size, note, onRemove) {
+    const li = document.createElement("li");
+    li.append(`${label} (${(size / 1048576).toFixed(1)} MB)${note}`);
+    const x = document.createElement("button"); x.type = "button"; x.textContent = "×"; x.title = "Remove";
+    x.onclick = onRemove;
+    li.append(x); return li;
+  }
   function renderFiles() {
-    list.replaceChildren(...files.map((f, i) => {
-      const li = document.createElement("li");
-      li.append(`${f.name} (${(f.size / 1048576).toFixed(1)} MB)`);
-      const x = document.createElement("button"); x.type = "button"; x.textContent = "×"; x.title = "Remove";
-      x.onclick = () => { files.splice(i, 1); renderFiles(); };
-      li.append(x); return li;
-    }));
+    list.replaceChildren(
+      ...kept.map((k, i) => fileItem(k.label, k.size, " · from the previous video", () => { kept.splice(i, 1); renderFiles(); })),
+      ...files.map((f, i) => fileItem(f.name, f.size, "", () => { files.splice(i, 1); renderFiles(); })));
   }
   function addFiles(list_) {
-    for (const f of list_) if (files.length < {{ max_uploads }}) files.push(f);
+    for (const f of list_) if (files.length + kept.length < {{ max_uploads }}) files.push(f);
     renderFiles();
   }
   drop.onclick = () => input.click();
@@ -186,6 +198,10 @@
     form.querySelectorAll("[data-option]").forEach((c) => (options[c.dataset.option] = c.checked));
     data.append("options", JSON.stringify(options));
     files.forEach((f) => data.append("media", f));
+    if (SOURCE_ID) {
+      data.append("reuse_from", SOURCE_ID);
+      data.append("keep_uploads", JSON.stringify(kept.map((k) => k.name)));
+    }
     go.disabled = true; msg.className = "note"; msg.textContent = files.length ? "Uploading…" : "Starting…";
     try {
       const res = await api("/api/videos", { method: "POST", body: data });
@@ -195,5 +211,6 @@
     }
   });
   updateCount();
+  renderFiles();
 </script>
 {% endblock %}
