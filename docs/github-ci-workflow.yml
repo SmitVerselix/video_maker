@@ -1,0 +1,71 @@
+# GitHub Actions workflow: install + test on Windows, macOS and Linux.
+#
+# It lives here (not in .github/workflows/) because the GitHub token on this Mac lacks the
+# "workflow" permission. To turn it on, either:
+#   - on github.com: Add file -> Create new file -> name it .github/workflows/ci.yml and paste this file, or
+#   - give your token the "workflow" scope and move this file to .github/workflows/ci.yml.
+#
+# Fresh-install check on Windows, macOS and Linux: runs the real setup script, the health
+# check and the offline test suite. Online tests (Edge TTS) are skipped: CI shouldn't depend
+# on a free external service.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} · Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12"]
+        include:
+          - os: ubuntu-latest
+            python: "3.11"  # oldest supported version
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Setup (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: ./setup.sh < /dev/null
+
+      - name: Setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\setup.ps1
+
+      - name: Install test tools
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=.venv/Scripts/python.exe; else PY=.venv/bin/python; fi
+          "$PY" -m pip install -r requirements-dev.txt --quiet
+
+      - name: Hindi text rendering check
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=.venv/Scripts/python.exe; else PY=.venv/bin/python; fi
+          "$PY" scripts/check_hindi_text.py
+
+      - name: Tests
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=.venv/Scripts/python.exe; else PY=.venv/bin/python; fi
+          "$PY" -m pytest -q
+
+      - name: Upload the Hindi rendering check image
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hindi-text-${{ matrix.os }}-py${{ matrix.python }}
+          path: output/checks/hindi_text.png
+          if-no-files-found: ignore

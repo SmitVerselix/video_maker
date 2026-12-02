@@ -114,4 +114,4 @@ Frames are drawn in several processes at once (about one per CPU core, max 6) an
 .venv/bin/python -m pytest -m online -o addopts=""  # tests that call Edge TTS
 ```
 
-`.github/workflows/ci.yml` runs the setup script and the offline tests on Windows, macOS and Linux on every push to GitHub.
+[docs/github-ci-workflow.yml](docs/github-ci-workflow.yml) is a GitHub Actions workflow that runs the setup script and the offline tests on Windows, macOS and Linux. To turn it on, create `.github/workflows/ci.yml` on github.com with its contents (pushing workflow files needs a token with the `workflow` scope).
