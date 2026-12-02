@@ -26,6 +26,8 @@ def main() -> int:
                     help="caption script: as written (devanagari) or Roman Hinglish (default from Settings)")
     ap.add_argument("--media", type=Path, nargs="*", default=[],
                     help="your own images/clips; each is placed in the scene it fits best")
+    ap.add_argument("--speed", type=int, metavar="PERCENT",
+                    help="voice speed: 0 = Edge default, 15 = natural (default from Settings), 25 = fast")
     ap.add_argument("--format", choices=["short", "long"], default="short",
                     help="short = 1080×1920 YouTube Short; long = 1920×1080 video with subtitles + .srt")
     ap.add_argument("--post-language", choices=["hinglish", "hindi", "mixed"],
@@ -60,7 +62,7 @@ def main() -> int:
     result = make_short(text, voice=args.voice, out_dir=args.out, on_stage=on_stage,
                         caption_script=args.captions or get_settings().default_caption_script,
                         uploads=args.media, options=options,
-                        post_language=args.post_language, video_format=args.format)
+                        post_language=args.post_language, video_format=args.format, voice_speed=args.speed)
     sources: dict[str, int] = {}
     for a in result.assets:
         sources[a.source] = sources.get(a.source, 0) + 1

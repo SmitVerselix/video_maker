@@ -25,6 +25,7 @@ class JobRequest:
     options: dict = field(default_factory=dict)  # VideoOptions overrides (intro, outro, music, ...)
     uploads: list[str] = field(default_factory=list)  # file names inside <folder>/uploads/
     video_format: str = "short"
+    voice_speed: int | None = None
 
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -120,7 +121,7 @@ def run_job(video_id: str) -> None:
         result = make_short(
             req.script, voice=req.voice, out_dir=folder, on_stage=on_stage, caption_script=req.caption_script,
             uploads=[u for u in uploads if u.exists()], options=VideoOptions.from_theme(**req.options),
-            post_language=req.post_language, video_format=req.video_format)
+            post_language=req.post_language, video_format=req.video_format, voice_speed=req.voice_speed)
     except Exception as e:  # noqa: BLE001 - report every failure to the user
         log.exception("Video %s failed", video_id)
         library.update(video_id, status="failed", error=_friendly(e))

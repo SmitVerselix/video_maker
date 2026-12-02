@@ -18,6 +18,7 @@ from app.brand import theme
 from app.config import OUTPUT_DIR, get_settings
 from app.media import media_duration
 from app.pipeline.align import CaptionWord, align, clean_script
+from app.pipeline.pauses import tighten_pauses
 from app.pipeline.planner import ScenePlan, allowed_visuals, plan_scenes
 from app.pipeline.posting import LANGUAGES, PostingKit, make_posting_kit, to_markdown
 from app.pipeline.scenes import split_scenes
@@ -115,6 +116,7 @@ def make_short(
     options: VideoOptions | None = None,
     post_language: str | None = None,
     video_format: str = "short",
+    voice_speed: int | None = None,
 ) -> ShortResult:
     """Make a video. ``video_format``: "short" (1080×1920, word-highlight captions) or
     "long" (1920×1080, bottom subtitles + captions.srt, chapters in the description)."""
@@ -124,6 +126,9 @@ def make_short(
     if caption_script not in CAPTION_SCRIPTS:
         raise ValueError(f"caption_script must be one of {CAPTION_SCRIPTS}")
     voice = voice or get_settings().default_voice
+    voice_speed = get_settings().voice_speed if voice_speed is None else int(voice_speed)
+    if not -50 <= voice_speed <= 100:
+        raise ValueError("voice_speed must be between -50 and 100 (percent)")
     options = options or VideoOptions.from_theme()
     post_language = post_language or get_settings().default_post_language
     if post_language not in LANGUAGES:
@@ -159,10 +164,13 @@ def make_short(
 
     (folder / "script.txt").write_text(script + "\n", encoding="utf-8")
 
-    # 1. Voice
+    # 1. Voice: faster than Edge's default pace, with the long sentence pauses shortened
     stage("voice", _P["voice"])
-    voice_path = folder / "voice.mp3"
-    tts_words = synthesize(script, voice_path, voice)
+    raw_voice = folder / "voice.mp3"
+    tts_words = synthesize(script, raw_voice, voice, rate=f"{voice_speed:+d}%")
+    voice_path = folder / "voice.wav"
+    max_pause = float(theme().get("voice", {}).get("max_pause", 0.35))
+    tts_words, pauses_removed = tighten_pauses(raw_voice, tts_words, voice_path, max_pause=max_pause)
     audio_seconds = media_duration(voice_path)
     dump("tts_words.json", [w.to_dict() for w in tts_words])
     duration = audio_seconds + vcfg["tail_seconds"]  # the narrated part ("content")
@@ -247,6 +255,7 @@ def make_short(
     video = render_plan(plan, folder / "video.mp4", audio_path,
                         progress=lambda p: stage("render", _P["render"] + (1 - _P["render"]) * p))
     audio_path.unlink(missing_ok=True)  # ~11 MB per minute; the audio now lives in video.mp4
+    voice_path.unlink(missing_ok=True)  # the tightened voice is in the mix; voice.mp3 (raw TTS) stays
     kit_thread.join(timeout=180)
     if "error" in kit_box or "kit" not in kit_box:
         warnings.append(f"Posting kit could not be made: {kit_box.get('error', 'timed out')}")
@@ -256,9 +265,10 @@ def make_short(
 
     credits = sorted({a.credit for a in assets if a.credit})
     result = ShortResult(folder, video, total, caption_words, assets, time.monotonic() - started, warnings,
-                         kit_box.get("kit"), kit_box.get("thumbnail"), video_format)
+                         posting=kit_box.get("kit"), thumbnail=kit_box.get("thumbnail"), video_format=video_format)
     dump("meta.json", {
-        "voice": voice, "caption_script": caption_script, "duration": round(total, 2),
+        "voice": voice, "voice_speed": voice_speed, "pauses_removed": round(pauses_removed, 2),
+        "caption_script": caption_script, "duration": round(total, 2),
         "options": asdict(options), "sound_effects": len(events), "post_language": post_language,
         "format": video_format,
         "words": len(words), "scenes": len(scenes),
@@ -362,9 +372,9 @@ def chapter_segments(scenes, plans: list[ScenePlan], intro_len: float,
 
 
 def _thumbnail_photo(assets: list[SceneAsset]) -> SceneAsset | None:
-    """Background for the thumbnail: the user's own image first, then a library photo, then an AI image."""
+    """Background for the thumbnail: the user's own image, a photo of the person, a library photo, an AI image."""
     images = [a for a in assets if a.kind == "image" and a.path]
-    for source in ("upload", "openverse", "pollinations"):
+    for source in ("upload", "wikimedia", "openverse", "pollinations"):  # a real face makes the best thumbnail
         for a in images:
             if a.source == source:
                 return a

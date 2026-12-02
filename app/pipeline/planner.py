@@ -38,6 +38,7 @@ class ScenePlan:
     graphic: GraphicSpec = field(default_factory=GraphicSpec)
     upload: str | None = None  # path of the user's file when visual == "upload"
     source: str = "offline"  # "gemini" or "offline"
+    person: str = ""  # the real creator/person this scene is about (as named in the script), if any
 
     @property
     def headline(self) -> str:
@@ -55,8 +56,9 @@ _VISUAL_HELP = {
              'English nouns, e.g. "smartphone", "concert crowd", "money", "laptop keyboard", "video camera".',
     "graphic": '"graphic": an animated motion graphic (see templates below). Best for numbers, stats, records, '
                'questions to the viewer, lists, comparisons, timelines and the hook. Aim for at least 40% graphics.',
-    "upload": '"upload": one of the user\'s uploaded files, if it fits. Use each upload at most once and try to use '
-              'every upload somewhere it fits.',
+    "upload": '"upload": one of the user\'s uploaded files, if it fits. Video uploads can be used for SEVERAL scenes '
+              '(each time a different moment of the clip is shown), so use a creator\'s clip for every scene about that '
+              'creator. Image uploads: at most once each. Try to use every upload somewhere it fits.',
     "stock_video": '"stock_video": real-world stock footage (same kind of search_query as photo).',
     "ai_image": '"ai_image": an AI-generated image for abstract, futuristic or story moments. Use rarely (max 2).',
 }
@@ -87,7 +89,8 @@ Rules:
 - search_query and image_prompt: English. NEVER names of real people, YouTubers, brands or logos. Image prompts use anonymous silhouettes for people, no text, no logos.
 - Graphic text (headline, label, items, left, right) is shown on screen: write it in the same language and script as the scene narration. Names of creators are fine on screen.
 - NEVER invent facts. Every number, year, amount or statistic in a graphic must appear in the script. If the script has no number for a scene, do not use "stat" or put numbers anywhere in its graphic. Timeline labels without years from the script must be words (e.g. "शुरुआत", "फिर", "आज").
-- upload_index: the upload's index for "upload" scenes, otherwise -1."""
+- upload_index: the upload's index for "upload" scenes, otherwise -1.
+- person: the real creator, person or group the scene is mainly about, written exactly as in the script (e.g. "MrBeast", "Kai Cenat"), or "" if none. A real photo of that person is shown when one is freely available."""
 
 
 def _schema(visuals: list[str], icons: list[str]) -> dict:
@@ -101,6 +104,7 @@ def _schema(visuals: list[str], icons: list[str]) -> dict:
                 "search_query": {"type": "STRING"},
                 "image_prompt": {"type": "STRING"},
                 "upload_index": {"type": "INTEGER"},
+                "person": {"type": "STRING"},
                 "graphic": {"type": "OBJECT", "properties": {
                     "template": {"type": "STRING", "enum": list(TEMPLATES)},
                     "headline": {"type": "STRING"},
@@ -188,6 +192,7 @@ def _gemini_plan(gemini: Gemini, scenes: list[Scene], script: str, uploads: list
     fallback = {p.scene_id: p for p in offline_plan(scenes, [])}
     plans: list[ScenePlan] = []
     used_uploads: set[int] = set()
+    script_key = _name_key(script)
     for s in scenes:
         item = by_id.get(s.id)
         fb = fallback[s.id]
@@ -198,8 +203,9 @@ def _gemini_plan(gemini: Gemini, scenes: list[Scene], script: str, uploads: list
         upload = None
         idx = item.get("upload_index", -1)
         if visual == "upload":
-            if isinstance(idx, int) and 0 <= idx < len(uploads) and idx not in used_uploads:
-                upload = str(uploads[idx])
+            reusable = isinstance(idx, int) and 0 <= idx < len(uploads) and uploads[idx].suffix.lower() in VIDEO_EXTS
+            if isinstance(idx, int) and 0 <= idx < len(uploads) and (idx not in used_uploads or reusable):
+                upload = str(uploads[idx])  # video clips may serve several scenes (different moments)
                 used_uploads.add(idx)
             else:
                 visual = "photo"
@@ -221,10 +227,22 @@ def _gemini_plan(gemini: Gemini, scenes: list[Scene], script: str, uploads: list
             search_query=(item.get("search_query") or "").strip() or fb.search_query,
             image_prompt=f"{prompt.rstrip('.')}, {IMAGE_STYLE}",
             graphic=graphic, upload=upload, source="gemini",
+            person=_valid_person(item.get("person"), script_key),
         ))
     _place_unused_uploads(plans, uploads, used_uploads)
     _vary_templates(plans)
     return plans
+
+
+def _name_key(text: str) -> str:
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def _valid_person(name, script_key: str) -> str:
+    """Keep Gemini's person only if that name really appears in the script (no invented people)."""
+    name = " ".join(str(name or "").split())[:60]
+    key = _name_key(name)
+    return name if len(key) >= 3 and key in script_key else ""
 
 
 _SWAP = {"kinetic": "headline", "headline": "kinetic"}

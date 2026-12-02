@@ -69,7 +69,8 @@ def _defaults() -> dict:
     s = get_settings()
     b, a = theme().get("branding", {}), theme().get("audio", {})
     return {
-        "voice": s.default_voice, "caption_script": s.default_caption_script, "post_language": s.default_post_language,
+        "voice": s.default_voice, "voice_speed": s.voice_speed, "caption_script": s.default_caption_script,
+        "post_language": s.default_post_language,
         "options": {"intro": b.get("intro", True), "outro": b.get("outro", True), "music": a.get("music", True),
                     "sfx": a.get("sfx", True), "watermark": b.get("watermark", True),
                     "progress_bar": b.get("progress_bar", True)},
@@ -159,6 +160,7 @@ async def create_video(
     post_language: str = Form("hinglish"),
     options: str = Form("{}"),
     video_format: str = Form("short"),
+    voice_speed: int | None = Form(None),
     media: list[UploadFile] = File(default_factory=list),
 ):
     script = script.strip()
@@ -174,6 +176,8 @@ async def create_video(
         return JSONResponse({"error": "Unknown posting language."}, status_code=400)
     if video_format not in ("short", "long"):
         return JSONResponse({"error": "Unknown format."}, status_code=400)
+    if voice_speed is not None and not -50 <= voice_speed <= 100:
+        return JSONResponse({"error": "Voice speed must be between -50 and 100."}, status_code=400)
     try:
         opts = {k: bool(v) for k, v in json.loads(options or "{}").items() if k in OPTION_KEYS}
     except (json.JSONDecodeError, AttributeError):
@@ -206,7 +210,7 @@ async def create_video(
         return JSONResponse({"error": str(e)}, status_code=400)
 
     jobs.JobRequest(script=script, voice=voice or None, caption_script=caption_script, post_language=post_language,
-                    options=opts, uploads=saved, video_format=video_format).save(folder)
+                    options=opts, uploads=saved, video_format=video_format, voice_speed=voice_speed).save(folder)
     library.create(video_id, video_format=video_format)
     jobs.submit(video_id)
     return {"id": video_id, "url": f"/videos/{video_id}"}

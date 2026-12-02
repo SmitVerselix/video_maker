@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 import time
 from pathlib import Path
 
@@ -74,8 +75,22 @@ def cached_download(
     """Download ``url`` once into data/cache/<folder>/; later calls reuse the file."""
     name = (key or hashlib.sha1(url.encode()).hexdigest()[:20]) + suffix
     path = CACHE_DIR / folder / name
-    if path.exists() and path.stat().st_size >= min_bytes:
-        return path
+    with _path_lock(path):  # two scenes may want the same file at the same moment
+        if path.exists() and path.stat().st_size >= min_bytes:
+            return path
+        return _download(client, url, path, service, min_bytes)
+
+
+_locks: dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+def _path_lock(path: Path) -> threading.Lock:
+    with _locks_guard:
+        return _locks.setdefault(str(path), threading.Lock())
+
+
+def _download(client: httpx.Client, url: str, path: Path, service: str, min_bytes: int) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".part")
     last = ""

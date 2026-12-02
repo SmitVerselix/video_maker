@@ -81,5 +81,8 @@
     "bottom_margin": 70,
     "box_opacity": 0.6,
     "max_seconds": 6.0
+  },
+  "voice": {
+    "max_pause": 0.35
   }
 }

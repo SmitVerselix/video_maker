@@ -55,6 +55,10 @@ FIELDS: list[SettingField] = [
                  "Use 1 if the computer gets too hot or slow while rendering.", placeholder="automatic"),
     SettingField("DEFAULT_VOICE", "Default voice", "select", "Can still be changed per video.",
                  options=VOICES),
+    SettingField("VOICE_SPEED", "Voice speed", "select",
+                 "How fast the narrator speaks. Long pauses between sentences are always shortened. "
+                 "Can still be changed per video.",
+                 options={"0": "Normal (Edge default)", "15": "Natural (+15%, recommended)", "25": "Fast (+25%)"}),
     SettingField("DEFAULT_CAPTION_SCRIPT", "Default caption style", "select", "Can still be changed per video.",
                  options={"devanagari": "As written (Hindi in Devanagari)", "roman": "Roman Hinglish (kaise bana?)"}),
     SettingField("DEFAULT_POST_LANGUAGE", "Default title & description language", "select",
@@ -84,6 +88,7 @@ def describe() -> list[dict]:
         "DEFAULT_CAPTION_SCRIPT": s.default_caption_script, "DEFAULT_POST_LANGUAGE": s.default_post_language,
         "AI_IMAGES_PER_VIDEO": file_values.get("AI_IMAGES_PER_VIDEO", ""),
         "RENDER_WORKERS": file_values.get("RENDER_WORKERS", ""),
+        "VOICE_SPEED": str(s.voice_speed),
     }
     out = []
     for f in FIELDS:

@@ -30,8 +30,10 @@ def video_thumbnail(path: Path, at: float = 1.0) -> Path:
 class ClipReader:
     """Decode a video clip with FFmpeg, scaled and cropped to fill ``size``, looping if it is too short."""
 
-    def __init__(self, path: Path, size: tuple[int, int], fps: int, duration: float, start_at: float = 0.0):
-        """``start_at``: seconds into the scene to begin from (a render segment may start mid-scene)."""
+    def __init__(self, path: Path, size: tuple[int, int], fps: int, duration: float, start_at: float = 0.0,
+                 clip_start: float | None = None):
+        """``start_at``: seconds into the scene to begin from (a render segment may start mid-scene).
+        ``clip_start``: where in the clip the scene begins (a clip reused across scenes); default: auto."""
         self.size = size
         self.frame_bytes = size[0] * size[1] * 3
         w, h = size
@@ -40,7 +42,10 @@ class ClipReader:
         except RuntimeError:
             clip_len = 0.0
         # Skip a little of the start (stock clips often open on a static or fading frame)
-        offset = min(1.0, clip_len * 0.1) if clip_len > duration + 1.0 else 0.0
+        if clip_start is not None:
+            offset = clip_start
+        else:
+            offset = min(1.0, clip_len * 0.1) if clip_len > duration + 1.0 else 0.0
         seek = offset + max(0.0, start_at)
         if clip_len > 0:
             seek %= clip_len  # the clip loops when the scene is longer than it

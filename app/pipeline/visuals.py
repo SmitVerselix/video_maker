@@ -15,7 +15,7 @@ import logging
 import random
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import httpx
@@ -25,6 +25,7 @@ from app.pipeline.planner import IMAGE_EXTS, VIDEO_EXTS, ScenePlan
 from app.pipeline.scenes import Scene
 from app.render.graphics import GraphicSpec
 from app.services.http import ServiceError, make_client
+from app.services.commons import Commons
 from app.services.openverse import Openverse
 from app.services.pollinations import Pollinations
 from app.services.stock import providers
@@ -41,6 +42,7 @@ class SceneAsset:
     source: str  # "upload", "openverse", "pexels", "pixabay", "pollinations", "graphic"
     credit: str = ""  # where the media came from
     note: str = ""  # why a fallback was used
+    clip_start: float | None = None  # for video uploads used in several scenes: where in the clip this scene starts
 
     @property
     def headline(self) -> str:
@@ -55,7 +57,7 @@ class SceneAsset:
 class VisualResolver:
     def __init__(self, size: tuple[int, int], seed: int = 0, client: httpx.Client | None = None,
                  stock=None, ai: Pollinations | None = None, ai_budget: int | None = None,
-                 photos: Openverse | None = None):
+                 photos: Openverse | None = None, people: Commons | None = None):
         self.size = size
         self.portrait = size[1] > size[0]
         self.client = client or make_client(timeout=120.0)
@@ -63,6 +65,8 @@ class VisualResolver:
         self.ai = ai or Pollinations(self.client)
         self.ai_budget = get_settings().ai_images_per_video if ai_budget is None else ai_budget
         self.photos = photos or Openverse(self.client)
+        self.people = people or Commons(self.client)
+        self._people_cache: dict[str, list] = {}
         self.seed = seed
         self._used: set[str] = set()
         self._ai_used = 0
@@ -96,7 +100,36 @@ class VisualResolver:
             self._used.add(key(choice))
             return choice
 
+    def _person_photo(self, plan: ScenePlan) -> SceneAsset | None:
+        """A no-credit photo of the person the scene is about (Wikimedia Commons), if one exists.
+        A person's photos may repeat across scenes (there are usually only a few)."""
+        if not plan.person:
+            return None
+        with self._lock:
+            cached = self._people_cache.get(plan.person.casefold())
+        if cached is None:
+            try:
+                cached = self.people.search_person(plan.person)
+            except ServiceError:
+                cached = []
+            with self._lock:
+                self._people_cache[plan.person.casefold()] = cached
+        if not cached:
+            return None
+        with self._lock:
+            fresh = [p for p in cached if f"commons:{p.id}" not in self._used] or cached
+            photo = fresh[0]
+            self._used.add(f"commons:{photo.id}")
+        try:
+            path = photo.download(self.client)
+        except ServiceError:
+            return None
+        credit = f"{photo.title} ({photo.license}, Wikimedia Commons): {photo.landing_url}"
+        return SceneAsset(plan.scene_id, "image", str(path), plan.graphic, "wikimedia", credit, f"photo of {plan.person}")
+
     def _photo(self, plan: ScenePlan, scene: Scene) -> SceneAsset:
+        if (person := self._person_photo(plan)) is not None:
+            return person
         errors = []
         for query in self._queries(plan.search_query):
             try:
@@ -196,5 +229,60 @@ class VisualResolver:
             return asset
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            return list(pool.map(work, plans))
+            assets = list(pool.map(work, plans))
+        self._limit_person_repeats(plans, assets, scenes)
+        _assign_clip_moments(assets, scenes)
+        return assets
+
+    MAX_PERSON_PHOTO_USES = 2
+
+    def _limit_person_repeats(self, plans: list[ScenePlan], assets: list[SceneAsset], scenes: list[Scene]) -> None:
+        """Only a few free photos exist per person. Use each at most twice and never in back-to-back
+        visual scenes; those scenes get a regular library photo (or their graphic) instead."""
+        by_id = {s.id: s for s in scenes}
+        order = sorted(range(len(assets)), key=lambda i: by_id[assets[i].scene_id].start)
+        uses: dict[str, int] = {}
+        previous_path = None
+        for i in order:
+            a = assets[i]
+            if a.source == "wikimedia" and a.path:
+                uses[a.path] = uses.get(a.path, 0) + 1
+                if uses[a.path] > self.MAX_PERSON_PHOTO_USES or a.path == previous_path:
+                    uses[a.path] -= 1
+                    plan = replace(plans[i], person="")
+                    assets[i] = self.resolve(plan, by_id[a.scene_id])
+                    assets[i].note = "; ".join(filter(None, ["photo of the person already used", assets[i].note]))
+            if assets[i].kind != "graphic":
+                previous_path = assets[i].path
+
+
+CLIP_GAP = 1.0  # seconds skipped between moments taken from the same clip
+
+
+def _assign_clip_moments(assets: list[SceneAsset], scenes: list[Scene]) -> None:
+    """When one uploaded clip serves several scenes, give each scene the next part of the clip,
+    in story order, so the same moment never repeats (until the clip runs out and wraps around)."""
+    from app.media import media_duration
+
+    by_id = {s.id: s for s in scenes}
+    cursor: dict[str, float] = {}
+    lengths: dict[str, float] = {}
+    uses: dict[str, int] = {}
+    for a in assets:
+        if a.kind == "video" and a.source == "upload" and a.path:
+            uses[a.path] = uses.get(a.path, 0) + 1
+    for a in sorted(assets, key=lambda x: by_id[x.scene_id].start):
+        if a.kind != "video" or a.source != "upload" or not a.path or uses.get(a.path, 0) < 2:
+            continue
+        if a.path not in lengths:
+            try:
+                lengths[a.path] = media_duration(Path(a.path))
+            except RuntimeError:
+                lengths[a.path] = 0.0
+        length, need = lengths[a.path], by_id[a.scene_id].duration
+        start = cursor.get(a.path, 0.0)
+        if length and start + need > length:
+            start = 0.0  # ran out of new footage: wrap around
+        a.clip_start = round(start, 2)
+        cursor[a.path] = start + need + CLIP_GAP
 

@@ -33,6 +33,7 @@ class Settings:
     pollinations_api_key: str
     ai_images_per_video: int
     render_workers: int  # 0 = automatic
+    voice_speed: int  # percent faster than Edge TTS's default pace
     default_voice: str
     default_caption_script: str
     default_post_language: str
@@ -76,6 +77,7 @@ def get_settings() -> Settings:
         # AI images are off by default (free keyless Pollinations allows only ~1 image / 45 s).
         ai_images_per_video=_int(env("AI_IMAGES_PER_VIDEO"), 8 if pollinations else 0),
         render_workers=_int(env("RENDER_WORKERS"), 0),
+        voice_speed=_int(env("VOICE_SPEED"), 15),
         default_voice=env("DEFAULT_VOICE", "hi-IN-MadhurNeural"),
         default_caption_script=env("DEFAULT_CAPTION_SCRIPT", "devanagari"),
         default_post_language=env("DEFAULT_POST_LANGUAGE", "hinglish"),

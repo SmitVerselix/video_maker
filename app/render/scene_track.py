@@ -95,7 +95,8 @@ class SceneTrack:
         scene = self.scenes[i]
         asset = self.assets[scene.id]
         if asset.kind == "video" and asset.path:
-            return ClipReader(Path(asset.path), self.size, self.fps, scene.duration, start_at=t_local)
+            return ClipReader(Path(asset.path), self.size, self.fps, scene.duration, start_at=t_local,
+                              clip_start=asset.clip_start)
         if asset.kind == "image" and asset.path:
             try:
                 return photo_source(Path(asset.path), self.size, scene.duration, seed=scene.id,

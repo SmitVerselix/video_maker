@@ -92,6 +92,11 @@ Without keys everything still works: visuals are planned offline using free phot
 
 `python scripts/preview_graphics.py` writes a preview of all motion-graphic templates to `output/checks/graphics.png`.
 
+## Getting relevant visuals
+
+- **Real photos of the creators** in your script are added automatically when a free (CC0 / public-domain) photo exists on Wikimedia Commons, e.g. PewDiePie, Kai Cenat, IShowSpeed, Sidemen. Each photo is used at most twice per video. No credit line is needed.
+- **Your own clips**: add them on the Generate page (or `--media`). One clip can serve several scenes, and each scene shows a *different moment* of it. Name files after the creator (`mrbeast-challenge.mp4`) so they land on the right scenes. Only use clips you have permission to use.
+
 ## Speed
 
 Frames are drawn in several processes at once (about one per CPU core, max 6) and joined without re-encoding. Measured on a 6-core Intel i5 with other apps open: a 60-second Short renders in ~76 s instead of ~130 s single-process, and a 5½-minute long video takes roughly 2× its length. Set **Render speed** on the Settings page to choose the number yourself; `1` turns it off (useful if the computer gets hot). If the parallel path ever fails, the video is rendered in a single process instead.

@@ -59,6 +59,11 @@
           <option value="{{ value }}" {{ 'selected' if value == defaults.voice }}>{{ label }}</option>
           {% endfor %}
         </select>
+        <select id="voice_speed" name="voice_speed" style="margin-top:8px" title="Voice speed">
+          {% for value, label in [(0, "Normal pace"), (15, "Natural pace (recommended)"), (25, "Fast pace")] %}
+          <option value="{{ value }}" {{ 'selected' if value == defaults.voice_speed }}>{{ label }}</option>
+          {% endfor %}
+        </select>
       </div>
       <div>
         <label class="h" id="captions-label">Captions</label>
@@ -106,7 +111,9 @@
 <script>
   const form = document.getElementById("form"), script = document.getElementById("script");
   const count = document.getElementById("count"), estimate = document.getElementById("estimate");
-  const WORDS_PER_SECOND = 2.05;  // measured: Day 01 script, 117 words → 57 s of Edge TTS Hindi narration
+  // Measured on the Day 01 script (117 words) with long pauses shortened: words per second by voice speed
+  const WORDS_PER_SECOND = { 0: 2.27, 15: 2.6, 25: 2.82 };
+  const wps = () => WORDS_PER_SECOND[document.getElementById("voice_speed").value] || 2.6;
 
   const fmt = () => form.querySelector('input[name="video_format"]:checked').value;
   const FORMAT_NOTES = {
@@ -117,7 +124,7 @@
 
   function updateCount() {
     const words = script.value.trim() ? script.value.trim().split(/\s+/).length : 0;
-    const seconds = Math.round(words / WORDS_PER_SECOND) + 3;  // + intro/outro
+    const seconds = Math.round(words / wps()) + 3;  // + intro/outro
     const long = fmt() === "long";
     document.getElementById("format-note").textContent = FORMAT_NOTES[fmt()];
     document.getElementById("captions-label").textContent = long ? "Subtitles" : "Captions";
@@ -139,6 +146,7 @@
   }
   script.addEventListener("input", updateCount);
   form.querySelectorAll('input[name="video_format"]').forEach((r) => r.addEventListener("change", updateCount));
+  document.getElementById("voice_speed").addEventListener("change", updateCount);
 
   // ---- uploads ----
   const drop = document.getElementById("drop"), input = document.getElementById("media"), list = document.getElementById("files");
@@ -173,6 +181,7 @@
     data.append("caption_script", form.querySelector('input[name="caption_script"]:checked').value);
     data.append("post_language", document.getElementById("post_language").value);
     data.append("video_format", fmt());
+    data.append("voice_speed", document.getElementById("voice_speed").value);
     const options = {};
     form.querySelectorAll("[data-option]").forEach((c) => (options[c.dataset.option] = c.checked));
     data.append("options", JSON.stringify(options));
