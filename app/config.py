@@ -33,6 +33,8 @@ class Settings:
     pollinations_api_key: str
     ai_images_per_video: int
     default_voice: str
+    default_caption_script: str
+    default_post_language: str
     host: str
     port: int
     ffmpeg_binary: str
@@ -73,6 +75,8 @@ def get_settings() -> Settings:
         # AI images are off by default (free keyless Pollinations allows only ~1 image / 45 s).
         ai_images_per_video=_int(env("AI_IMAGES_PER_VIDEO"), 8 if pollinations else 0),
         default_voice=env("DEFAULT_VOICE", "hi-IN-MadhurNeural"),
+        default_caption_script=env("DEFAULT_CAPTION_SCRIPT", "devanagari"),
+        default_post_language=env("DEFAULT_POST_LANGUAGE", "hinglish"),
         host=env("HOST", "127.0.0.1"),
         port=_int(env("PORT"), 8000),
         ffmpeg_binary=env("FFMPEG_BINARY"),

@@ -2,15 +2,25 @@
 
 Paste a Hindi voiceover script → get a finished YouTube Short (or long video) plus the title, description, hashtags, tags, pinned comment, thumbnail and Instagram caption to post it with. Runs locally, free services only. See [PLAN.md](PLAN.md) for the full design.
 
-**Status:** Phases 1–5 done. A script becomes a 1080×1920 Short: Hindi voiceover, scenes with free photos, animated motion graphics and your own media (planned by Gemini), word-by-word highlighted captions (Devanagari or Roman Hinglish), original background music and sound effects made in code, VOIDRUSH branding (intro, end card, watermark, progress bar), plus a posting kit: 3 titles, description, hashtags, tags, pinned comment, Instagram caption, thumbnail and a YouTube Studio checklist. The browser Generate page arrives in Phase 6.
+**Status:** Phases 1–6 done. A script becomes a 1080×1920 Short: Hindi voiceover, scenes with free photos, animated motion graphics and your own media (planned by Gemini), word-by-word highlighted captions (Devanagari or Roman Hinglish), original background music and sound effects made in code, VOIDRUSH branding (intro, end card, watermark, progress bar), plus a posting kit: 3 titles, description, hashtags, tags, pinned comment, Instagram caption, thumbnail and a YouTube Studio checklist.
 
-## Make a Short (command line, until the web page arrives)
+## Make a Short
+
+Run `./run.sh` (Windows: `run.bat`). The app opens at http://127.0.0.1:8000:
+
+1. **Generate**: paste the script, pick voice, caption style (हिंदी / Hinglish) and title language, optionally add your own clips or images, then click **Generate video**. Progress updates live (about 2 minutes).
+2. The **video page** opens with the player, **⬇ Video** / **⬇ Thumbnail** downloads, every posting field with a **Copy** button, and the YouTube Studio checklist. Tick **I've posted this on YouTube** when done.
+3. **Library**: every video with its thumbnail. Filter by *Not posted* / *Posted*, search titles, **Make again** or **Delete**.
+4. **Settings**: API keys and defaults (voice, caption style, title language).
+
+### Command line (optional)
 
 ```bash
 .venv/bin/python -m app.make --file samples/day01_mrbeast.txt
-.venv/bin/python -m app.make "MrBeast इतना बड़ा YouTuber कैसे बना? ..." --voice hi-IN-SwaraNeural
 .venv/bin/python -m app.make --file script.txt --captions roman --media my_clip.mp4 photo.jpg
 ```
+
+Videos made from the command line show up in the Library the next time the app starts.
 
 | Option | Meaning |
 |---|---|

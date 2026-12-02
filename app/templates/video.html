@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block title %}{{ video.title or "Video" }} · VOIDRUSH Video Maker{% endblock %}
+{% block style %}
+  .top { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:24px; flex-wrap:wrap; }
+  .top h1 { font-size:22px; max-width:720px; }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:20px; margin-bottom:16px; }
+  .progress { height:10px; background:var(--field); border-radius:999px; overflow:hidden; margin:14px 0 8px; }
+  .progress div { height:100%; background:linear-gradient(90deg, var(--purple), var(--purple-soft)); width:0; transition:width .4s; }
+  .stages { list-style:none; padding:0; margin:16px 0 0; display:grid; gap:8px; }
+  .stages li { color:var(--muted); display:flex; gap:10px; align-items:center; }
+  .stages li.now { color:var(--text); font-weight:600; }
+  .stages li.done { color:var(--ok); }
+  .layout { display:grid; grid-template-columns:minmax(280px, 380px) 1fr; gap:20px; align-items:start; }
+  @media (max-width: 880px) { .layout { grid-template-columns:1fr; } }
+  video { width:100%; aspect-ratio:9/16; background:#000; border-radius:14px; display:block; }
+  .downloads { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
+  .downloads .btn { text-align:center; font-size:14px; padding:10px; }
+  .field { border-top:1px solid var(--line); padding:14px 0; }
+  .field:first-child { border-top:0; padding-top:0; }
+  .field-head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:8px; }
+  .field-head strong { font-size:14px; }
+  .field-head span { color:var(--muted); font-size:12px; }
+  .copy { padding:6px 12px; font-size:13px; background:var(--field); border:1px solid var(--line); color:var(--text); }
+  .copy:hover { border-color:var(--purple); }
+  pre { white-space:pre-wrap; word-break:break-word; margin:0; font:inherit; background:var(--field); border:1px solid var(--line);
+        border-radius:10px; padding:12px; }
+  .titles { list-style:none; padding:0; margin:0; display:grid; gap:8px; }
+  .titles li { display:flex; gap:10px; align-items:center; justify-content:space-between; background:var(--field);
+               border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .checklist { margin:0; padding-left:20px; display:grid; gap:6px; font-size:14px; }
+  .warn-box { border-color:#5c4a1a; background:#1f1a0d; }
+  .warn-box li { color:var(--warn); }
+  .thumb { width:100%; border-radius:12px; display:block; margin-top:8px; }
+  .posted-toggle { display:flex; align-items:center; gap:10px; margin-top:12px; cursor:pointer; font-weight:600; }
+  .posted-toggle input { width:20px; height:20px; accent-color:var(--purple); }
+  details.script summary { cursor:pointer; color:var(--muted); font-size:14px; }
+  .error { color:var(--fail); white-space:pre-wrap; }
+{% endblock %}
+{% block content %}
+  <div class="top">
+    <div>
+      <h1 id="title">{{ video.title or "New video" }}</h1>
+      <div class="muted" style="margin-top:4px"><span id="status-pill" class="pill"></span> <span id="sub"></span></div>
+    </div>
+    <div class="actions" id="actions"></div>
+  </div>
+  <div id="body"></div>
+{% endblock %}
+{% block script %}
+<script>
+  const VIDEO_ID = {{ video.id | tojson }};
+  let state = {{ video | tojson }};
+  const STAGES = [
+    ["voice", "Recording the voiceover"], ["captions", "Timing the captions"], ["planning", "Planning the visuals"],
+    ["visuals", "Finding photos & building graphics"], ["audio", "Making music & sound effects"],
+    ["render", "Rendering the video"],
+  ];
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
+  const started = Date.now();
+
+  function copyButton(text, label = "Copy") {
+    const b = el("button", { type: "button", className: "copy", textContent: label });
+    b.onclick = () => copyText(b, text);
+    return b;
+  }
+  function field(title, note, content, copyValue) {
+    return el("div", { className: "field" },
+      el("div", { className: "field-head" }, el("div", {}, el("strong", { textContent: title }), note ? el("span", { textContent: "  " + note }) : null),
+        copyValue != null ? copyButton(copyValue) : null),
+      content);
+  }
+
+  function renderActions() {
+    const box = document.getElementById("actions"); box.replaceChildren();
+    if (state.status === "done" || state.status === "failed") {
+      const again = el("button", { type: "button", className: "secondary", textContent: state.status === "failed" ? "Try again" : "Make again" });
+      again.onclick = async () => {
+        again.disabled = true;
+        try { location.href = (await api(`/api/videos/${VIDEO_ID}/retry`, { method: "POST" })).url; }
+        catch (e) { alert(e.message); again.disabled = false; }
+      };
+      const del = el("button", { type: "button", className: "danger", textContent: "Delete" });
+      del.onclick = async () => {
+        if (!confirm("Delete this video and all its files? This can't be undone.")) return;
+        try { await api(`/api/videos/${VIDEO_ID}`, { method: "DELETE" }); location.href = "/library"; }
+        catch (e) { alert(e.message); }
+      };
+      box.append(again, del);
+    }
+  }
+
+  function renderProgress() {
+    const pct = Math.round((state.progress || 0) * 100);
+    const now = STAGES.findIndex(([k]) => k === state.stage);
+    const secs = Math.round((Date.now() - started) / 1000);
+    const waiting = state.status === "queued" && state.queue_position;
+    return el("div", { className: "card" },
+      el("strong", { textContent: waiting ? `Waiting in line (#${state.queue_position}). Another video is being made first.` : `Making your video… ${pct}%` }),
+      el("div", { className: "progress" }, el("div", { style: `width:${pct}%` })),
+      el("div", { className: "muted", style: "font-size:13px", textContent: `This page updates by itself · ${secs}s on this page` }),
+      el("ul", { className: "stages" }, ...STAGES.map(([key, label], i) => el("li", {
+        className: i < now ? "done" : i === now ? "now" : "", textContent: (i < now ? "✓ " : i === now ? "● " : "○ ") + label }))));
+  }
+
+  function renderDone() {
+    const p = state.posting;
+    const left = el("div", {},
+      el("video", { src: `/media/${VIDEO_ID}/video.mp4`, controls: true, playsInline: true, preload: "metadata", poster: `/media/${VIDEO_ID}/thumbnail.jpg` }),
+      el("div", { className: "downloads" },
+        el("a", { className: "btn", href: `/media/${VIDEO_ID}/video.mp4?download=true`, textContent: "⬇ Video" }),
+        el("a", { className: "btn secondary", href: `/media/${VIDEO_ID}/thumbnail.jpg?download=true`, textContent: "⬇ Thumbnail" })));
+    const posted = el("input", { type: "checkbox", checked: state.posted });
+    posted.onchange = async () => {
+      try { state = { ...state, ...(await api(`/api/videos/${VIDEO_ID}/posted`, { json: { posted: posted.checked }, method: "POST" })) }; renderHeader(); }
+      catch (e) { alert(e.message); posted.checked = !posted.checked; }
+    };
+    left.append(el("label", { className: "posted-toggle" }, posted, "I've posted this on YouTube"));
+    if (state.has_thumbnail) left.append(el("img", { className: "thumb", src: `/media/${VIDEO_ID}/thumbnail.jpg`, alt: "Thumbnail" }));
+
+    const right = el("div", {});
+    if (state.warnings && state.warnings.length) {
+      right.append(el("div", { className: "card warn-box" }, el("strong", { textContent: "Check these" }),
+        el("ul", {}, ...state.warnings.map((w) => el("li", { textContent: w })))));
+    }
+    if (p) {
+      const kit = el("div", { className: "card" });
+      kit.append(field("Title", "pick one · max 100 characters",
+        el("ul", { className: "titles" }, ...p.titles.map((t) => el("li", {}, el("span", { textContent: t }), copyButton(t))))));
+      kit.append(field("Description", "hashtags included at the end", el("pre", { textContent: p.description }), p.description));
+      kit.append(field("Tags", `YouTube Studio → Show more → Tags · ${p.tags_text.length}/500`, el("pre", { textContent: p.tags_text }), p.tags_text));
+      kit.append(field("Pinned comment", "post from the channel, then pin it", el("pre", { textContent: p.pinned_comment }), p.pinned_comment));
+      kit.append(field("Instagram Reels caption", null, el("pre", { textContent: p.instagram_caption }), p.instagram_caption));
+      right.append(kit);
+      right.append(el("div", { className: "card" }, el("strong", { textContent: "YouTube Studio checklist" }),
+        el("ul", { className: "checklist", style: "margin-top:10px" }, ...p.checklist.map((c) => el("li", { innerHTML: c.replace(/[&<>]/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[m]).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>") })))));
+    } else {
+      right.append(el("div", { className: "card warn-box" }, el("strong", { textContent: "No posting kit for this video" }),
+        el("p", { className: "muted", textContent: "It was made before Phase 5 or the posting kit failed. Click “Make again” to get one." })));
+    }
+    if (state.script) {
+      right.append(el("details", { className: "card script" }, el("summary", { textContent: "Script" }),
+        el("pre", { style: "margin-top:10px", textContent: state.script })));
+    }
+    return el("div", { className: "layout" }, left, right);
+  }
+
+  function renderFailed() {
+    return el("div", { className: "card" }, el("strong", { textContent: "This video couldn't be made" }),
+      el("p", { className: "error", textContent: state.error || "Unknown error" }),
+      el("p", { className: "muted", textContent: "Check Settings → Test keys and your internet connection, then click Try again." }));
+  }
+
+  function renderHeader() {
+    const pill = document.getElementById("status-pill");
+    const label = { queued: "Waiting", running: "Making", done: state.posted ? "Posted" : "Ready", failed: "Failed" }[state.status];
+    pill.textContent = label; pill.className = "pill " + (state.status === "done" && state.posted ? "posted" : state.status);
+    document.getElementById("title").textContent = state.title || "New video";
+    const d = state.duration ? `${Math.round(state.duration)} s · ` : "";
+    document.getElementById("sub").textContent = `${d}${new Date(state.created).toLocaleString()}`;
+  }
+
+  function render() {
+    renderHeader(); renderActions();
+    const body = document.getElementById("body");
+    body.replaceChildren(state.status === "done" ? renderDone() : state.status === "failed" ? renderFailed() : renderProgress());
+  }
+
+  async function poll() {
+    try { state = await (await fetch(`/api/videos/${VIDEO_ID}`)).json(); } catch { /* keep last state */ }
+    render();
+    if (state.status === "queued" || state.status === "running") setTimeout(poll, 1200);
+  }
+  render();
+  if (state.status === "queued" || state.status === "running") setTimeout(poll, 800);
+</script>
+{% endblock %}

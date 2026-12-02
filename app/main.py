@@ -1,30 +1,51 @@
-"""VOIDRUSH Video Maker web app."""
+"""VOIDRUSH Video Maker web app: Generate, Library, video pages, Settings and Status."""
 
 from __future__ import annotations
 
+import json
+import re
+import shutil
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from app import settings_store
+from app import jobs, library, settings_store
+from app.brand import theme
 from app.config import get_settings
 from app.doctor import online_service_checks, run_checks
+from app.pipeline.planner import IMAGE_EXTS, VIDEO_EXTS
+from app.pipeline.posting import LANGUAGES
+from app.pipeline.tts import VOICES
 
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+MAX_SCRIPT_CHARS = 6000
+MAX_UPLOADS = 10
+MAX_UPLOAD_BYTES = 300 * 1024 * 1024  # per file
+MEDIA_FILES = {"video.mp4": "video/mp4", "thumbnail.jpg": "image/jpeg", "thumbnail.png": "image/png"}
+OPTION_KEYS = ("intro", "outro", "music", "sfx", "watermark", "progress_bar")
 
-app = FastAPI(title="VOIDRUSH Video Maker")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    library.startup_sync()
+    yield
+
+
+app = FastAPI(title="VOIDRUSH Video Maker", lifespan=lifespan)
 
 
 def same_origin(request: Request) -> None:
     """Block requests from other websites (CSRF) and from other host names (DNS rebinding).
 
-    State-changing endpoints only accept JSON sent by our own pages: a cross-site
-    page can't send JSON here without a CORS preflight, which we never allow.
+    State-changing requests must come from our own pages: either JSON, or carrying the
+    X-Voidrush header. Another website can't send either cross-site without a CORS
+    preflight, which we never allow.
     """
     host = request.headers.get("host", "")
     hostname = host.split("]")[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
@@ -33,19 +54,211 @@ def same_origin(request: Request) -> None:
     origin = request.headers.get("origin")
     if origin is not None and origin != f"http://{host}":
         raise HTTPException(403, "Cross-site request blocked")
-    if request.method == "POST" and not request.headers.get("content-type", "").startswith("application/json"):
-        raise HTTPException(415, "Send JSON")
+    if request.method in ("POST", "DELETE", "PUT", "PATCH"):
+        is_json = request.headers.get("content-type", "").startswith("application/json")
+        if not is_json and request.headers.get("x-voidrush") != "1":
+            raise HTTPException(415, "Send JSON")
 
+
+def _page(request: Request, name: str, page: str, **ctx) -> HTMLResponse:
+    return TEMPLATES.TemplateResponse(request, name, {"page": page, **ctx})
+
+
+def _defaults() -> dict:
+    s = get_settings()
+    b, a = theme().get("branding", {}), theme().get("audio", {})
+    return {
+        "voice": s.default_voice, "caption_script": s.default_caption_script, "post_language": s.default_post_language,
+        "options": {"intro": b.get("intro", True), "outro": b.get("outro", True), "music": a.get("music", True),
+                    "sfx": a.get("sfx", True), "watermark": b.get("watermark", True),
+                    "progress_bar": b.get("progress_bar", True)},
+    }
+
+
+# ---------- pages ----------
 
 @app.get("/", response_class=HTMLResponse)
-def home(request: Request):
-    return TEMPLATES.TemplateResponse(request, "status.html", {"checks": run_checks(online=False), "page": "status"})
+def generate_page(request: Request):
+    s = get_settings()
+    return _page(request, "generate.html", "generate", width=860, voices=VOICES, languages=LANGUAGES, defaults=_defaults(),
+                 max_chars=MAX_SCRIPT_CHARS, max_uploads=MAX_UPLOADS, has_gemini=bool(s.gemini_api_key),
+                 accept=",".join(sorted(IMAGE_EXTS | VIDEO_EXTS)))
+
+
+@app.get("/library", response_class=HTMLResponse)
+def library_page(request: Request):
+    return _page(request, "library.html", "library", width=1080, videos=[v.to_dict() for v in library.list_videos()])
+
+
+@app.get("/videos/{video_id}", response_class=HTMLResponse)
+def video_page(request: Request, video_id: str):
+    v = library.get(video_id)
+    if v is None:
+        return RedirectResponse("/library", status_code=303)
+    return _page(request, "video.html", "library", width=1080, video=_video_details(v))
 
 
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request):
-    return TEMPLATES.TemplateResponse(request, "settings.html", {"fields": settings_store.describe(), "page": "settings"})
+    return _page(request, "settings.html", "settings", fields=settings_store.describe())
 
+
+@app.get("/status", response_class=HTMLResponse)
+def status_page(request: Request):
+    return _page(request, "status.html", "status", checks=run_checks(online=False))
+
+
+# ---------- video API ----------
+
+def _read_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _video_details(v: library.Video) -> dict:
+    d = v.to_dict()
+    d["queue_position"] = jobs.queue_position(v.id)
+    if v.status == "done":
+        meta = _read_json(v.folder / "meta.json") or {}
+        d["posting"] = _read_json(v.folder / "posting.json")
+        d["warnings"] = meta.get("warnings", [])
+        d["meta"] = {k: meta.get(k) for k in ("duration", "scenes", "words", "voice", "caption_script",
+                                               "post_language", "visual_sources", "render_seconds", "gemini_model")}
+    try:
+        d["script"] = (v.folder / "script.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        req = _read_json(v.folder / "request.json") or {}
+        d["script"] = req.get("script", "")
+    return d
+
+
+def _get_or_404(video_id: str) -> library.Video:
+    v = library.get(video_id)
+    if v is None:
+        raise HTTPException(404, "Video not found")
+    return v
+
+
+def _safe_name(index: int, filename: str) -> str | None:
+    ext = Path(filename or "").suffix.lower()
+    if ext not in IMAGE_EXTS | VIDEO_EXTS:
+        return None
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(filename).stem).strip("-")[:40] or "file"
+    return f"{index:02d}-{stem}{ext}"
+
+
+@app.post("/api/videos", dependencies=[Depends(same_origin)])
+async def create_video(
+    script: str = Form(...),
+    voice: str = Form(""),
+    caption_script: str = Form("devanagari"),
+    post_language: str = Form("hinglish"),
+    options: str = Form("{}"),
+    media: list[UploadFile] = File(default_factory=list),
+):
+    script = script.strip()
+    if not script:
+        return JSONResponse({"error": "Paste a script first."}, status_code=400)
+    if len(script) > MAX_SCRIPT_CHARS:
+        return JSONResponse({"error": f"The script is too long (max {MAX_SCRIPT_CHARS} characters)."}, status_code=400)
+    if voice and voice not in VOICES:
+        return JSONResponse({"error": "Unknown voice."}, status_code=400)
+    if caption_script not in ("devanagari", "roman"):
+        return JSONResponse({"error": "Unknown caption style."}, status_code=400)
+    if post_language not in LANGUAGES:
+        return JSONResponse({"error": "Unknown posting language."}, status_code=400)
+    try:
+        opts = {k: bool(v) for k, v in json.loads(options or "{}").items() if k in OPTION_KEYS}
+    except (json.JSONDecodeError, AttributeError):
+        return JSONResponse({"error": "Invalid options."}, status_code=400)
+    files = [f for f in media if f.filename]
+    if len(files) > MAX_UPLOADS:
+        return JSONResponse({"error": f"Too many files (max {MAX_UPLOADS})."}, status_code=400)
+
+    video_id = library.new_id()
+    folder = library.videos_dir() / video_id
+    saved: list[str] = []
+    try:
+        for i, f in enumerate(files, start=1):
+            name = _safe_name(i, f.filename)
+            if name is None:
+                raise ValueError(f"{f.filename}: only images ({', '.join(sorted(IMAGE_EXTS))}) and videos "
+                                 f"({', '.join(sorted(VIDEO_EXTS))}) are supported.")
+            target = folder / "uploads" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            size = 0
+            with target.open("wb") as out:
+                while chunk := await f.read(1 << 20):
+                    size += len(chunk)
+                    if size > MAX_UPLOAD_BYTES:
+                        raise ValueError(f"{f.filename} is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
+                    out.write(chunk)
+            saved.append(name)
+    except ValueError as e:
+        shutil.rmtree(folder, ignore_errors=True)
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+    jobs.JobRequest(script=script, voice=voice or None, caption_script=caption_script, post_language=post_language,
+                    options=opts, uploads=saved).save(folder)
+    library.create(video_id)
+    jobs.submit(video_id)
+    return {"id": video_id, "url": f"/videos/{video_id}"}
+
+
+@app.get("/api/videos")
+def list_videos_api(posted: bool | None = None, q: str = ""):
+    return {"videos": [v.to_dict() for v in library.list_videos(posted, q.strip())]}
+
+
+@app.get("/api/videos/{video_id}")
+def get_video_api(video_id: str):
+    return _video_details(_get_or_404(video_id))
+
+
+class PostedUpdate(BaseModel):
+    posted: bool = Field(...)
+
+
+@app.post("/api/videos/{video_id}/posted", dependencies=[Depends(same_origin)])
+def set_posted_api(video_id: str, body: PostedUpdate):
+    _get_or_404(video_id)
+    library.set_posted(video_id, body.posted)
+    return library.get(video_id).to_dict()
+
+
+@app.post("/api/videos/{video_id}/retry", dependencies=[Depends(same_origin)])
+def retry_api(video_id: str):
+    v = _get_or_404(video_id)
+    if not (v.folder / "request.json").exists():
+        raise HTTPException(400, "This video was made from the command line; paste its script on the Generate page.")
+    new_id = jobs.retry(video_id)
+    return {"id": new_id, "url": f"/videos/{new_id}"}
+
+
+@app.delete("/api/videos/{video_id}", dependencies=[Depends(same_origin)])
+def delete_api(video_id: str):
+    v = _get_or_404(video_id)
+    if v.status in ("queued", "running"):
+        raise HTTPException(409, "This video is still being made. Delete it when it's finished.")
+    library.delete(video_id)
+    return {"deleted": video_id}
+
+
+@app.get("/media/{video_id}/{name}")
+def media(video_id: str, name: str, download: bool = False):
+    v = _get_or_404(video_id)
+    if name not in MEDIA_FILES:
+        raise HTTPException(404, "Not found")
+    path = v.folder / name
+    if not path.exists():
+        raise HTTPException(404, "Not found")
+    filename = f"voidrush-{video_id}-{name}" if download else None
+    return FileResponse(path, media_type=MEDIA_FILES[name], filename=filename)
+
+
+# ---------- health + settings API ----------
 
 @app.get("/api/health")
 def health(online: bool = False):

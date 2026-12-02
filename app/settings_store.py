@@ -52,6 +52,12 @@ FIELDS: list[SettingField] = [
                  "0 or blank = off (default without a Pollinations key). Without a key keep it at 2 or less.", placeholder="automatic"),
     SettingField("DEFAULT_VOICE", "Default voice", "select", "Can still be changed per video.",
                  options=VOICES),
+    SettingField("DEFAULT_CAPTION_SCRIPT", "Default caption style", "select", "Can still be changed per video.",
+                 options={"devanagari": "As written (Hindi in Devanagari)", "roman": "Roman Hinglish (kaise bana?)"}),
+    SettingField("DEFAULT_POST_LANGUAGE", "Default title & description language", "select",
+                 "Can still be changed per video.",
+                 options={"hinglish": "Hinglish (Roman)", "hindi": "Hindi (Devanagari) + English",
+                          "mixed": "Mixed: Hinglish + an English line"}),
 ]
 BY_NAME = {f.name: f for f in FIELDS}
 
@@ -72,6 +78,7 @@ def describe() -> list[dict]:
         "GEMINI_API_KEY": s.gemini_api_key, "PEXELS_API_KEY": s.pexels_api_key,
         "PIXABAY_API_KEY": s.pixabay_api_key, "POLLINATIONS_API_KEY": s.pollinations_api_key,
         "GEMINI_MODEL": s.gemini_model, "DEFAULT_VOICE": s.default_voice,
+        "DEFAULT_CAPTION_SCRIPT": s.default_caption_script, "DEFAULT_POST_LANGUAGE": s.default_post_language,
         "AI_IMAGES_PER_VIDEO": file_values.get("AI_IMAGES_PER_VIDEO", ""),
     }
     out = []

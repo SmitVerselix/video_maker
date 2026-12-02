@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Library · VOIDRUSH Video Maker{% endblock %}
+{% block style %}
+  .bar { display:flex; gap:12px; align-items:center; margin-bottom:20px; flex-wrap:wrap; }
+  .bar input { flex:1; min-width:200px; }
+  .seg { display:flex; background:var(--field); border:1px solid var(--line); border-radius:10px; padding:3px; gap:3px; }
+  .seg button { background:none; color:var(--muted); padding:7px 14px; font-size:14px; border-radius:8px; }
+  .seg button.on { background:var(--panel); color:var(--text); box-shadow:0 0 0 1px var(--line); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:16px; }
+  .item { background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden; text-decoration:none;
+          color:var(--text); display:flex; flex-direction:column; transition:border-color .15s, transform .15s; }
+  .item:hover { border-color:var(--purple); transform:translateY(-2px); }
+  .cover { aspect-ratio:9/16; background:var(--field) center/cover no-repeat; position:relative; }
+  .cover .pill { position:absolute; top:10px; left:10px; }
+  .cover .dur { position:absolute; bottom:10px; right:10px; background:rgba(0,0,0,.7); padding:2px 8px; border-radius:6px; font-size:12px; }
+  .info { padding:12px; display:grid; gap:4px; }
+  .info strong { font-size:14px; line-height:1.35; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .info span { font-size:12px; color:var(--muted); }
+  .empty { text-align:center; padding:60px 20px; color:var(--muted); }
+  .counts { color:var(--muted); font-size:14px; }
+{% endblock %}
+{% block content %}
+  <div style="display:flex; justify-content:space-between; align-items:baseline; gap:12px; flex-wrap:wrap">
+    <h1>Library</h1>
+    <span class="counts" id="counts"></span>
+  </div>
+  <p class="tag">Every video you've made. Mark them as posted so you know what's left.</p>
+  <div class="bar">
+    <input id="q" type="search" placeholder="Search titles…">
+    <div class="seg" id="filter">
+      <button type="button" data-f="all" class="on">All</button>
+      <button type="button" data-f="todo">Not posted</button>
+      <button type="button" data-f="posted">Posted</button>
+    </div>
+    <a class="btn" href="/">+ New video</a>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" hidden>No videos here yet. <a href="/">Make your first one →</a></div>
+{% endblock %}
+{% block script %}
+<script>
+  let videos = {{ videos | tojson }};
+  let filter = "all";
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
+  const LABEL = { queued: "Waiting", running: "Making…", failed: "Failed" };
+
+  function render() {
+    const q = document.getElementById("q").value.trim().toLowerCase();
+    const shown = videos.filter((v) =>
+      (filter === "all" || (filter === "posted" ? v.posted : !v.posted)) && (!q || (v.title || "").toLowerCase().includes(q)));
+    const grid = document.getElementById("grid");
+    grid.replaceChildren(...shown.map((v) => {
+      const cover = el("div", { className: "cover" });
+      if (v.has_thumbnail) cover.style.backgroundImage = `url("/media/${encodeURIComponent(v.id)}/thumbnail.jpg")`;
+      const status = v.status === "done" ? (v.posted ? ["posted", "Posted ✓"] : null) : [v.status, LABEL[v.status]];
+      if (status) cover.append(el("span", { className: "pill " + status[0], textContent: status[1] }));
+      if (v.duration) cover.append(el("span", { className: "dur", textContent: `${Math.round(v.duration)}s` }));
+      return el("a", { className: "item", href: `/videos/${encodeURIComponent(v.id)}` }, cover,
+        el("div", { className: "info" }, el("strong", { textContent: v.title || "Untitled" }),
+          el("span", { textContent: new Date(v.created).toLocaleString() })));
+    }));
+    document.getElementById("empty").hidden = shown.length > 0;
+    const posted = videos.filter((v) => v.posted).length, ready = videos.filter((v) => v.status === "done" && !v.posted).length;
+    document.getElementById("counts").textContent = `${videos.length} videos · ${ready} ready to post · ${posted} posted`;
+  }
+
+  document.getElementById("q").addEventListener("input", render);
+  document.querySelectorAll("#filter button").forEach((b) => b.addEventListener("click", () => {
+    filter = b.dataset.f;
+    document.querySelectorAll("#filter button").forEach((x) => x.classList.toggle("on", x === b));
+    render();
+  }));
+
+  async function refresh() {  // keep "Making…" cards up to date
+    if (!videos.some((v) => v.status === "queued" || v.status === "running")) return;
+    try { videos = (await (await fetch("/api/videos")).json()).videos; render(); } catch { /* ignore */ }
+    setTimeout(refresh, 3000);
+  }
+  render();
+  setTimeout(refresh, 3000);
+</script>
+{% endblock %}

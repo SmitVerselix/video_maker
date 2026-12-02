@@ -119,7 +119,7 @@ def make_short(
         raise ValueError(f"caption_script must be one of {CAPTION_SCRIPTS}")
     voice = voice or get_settings().default_voice
     options = options or VideoOptions.from_theme()
-    post_language = post_language or theme().get("posting", {}).get("language", "hinglish")
+    post_language = post_language or get_settings().default_post_language
     if post_language not in LANGUAGES:
         raise ValueError(f"post_language must be one of {list(LANGUAGES)}")
     gemini = gemini if gemini is not None else Gemini.from_settings()
@@ -256,6 +256,7 @@ def make_short(
                              progress=lambda p: stage("render", _P["render"] + (1 - _P["render"]) * p))
     finally:
         track.close()
+    audio_path.unlink(missing_ok=True)  # ~11 MB per minute; the audio now lives in video.mp4
     kit_thread.join(timeout=180)
     if "error" in kit_box or "kit" not in kit_box:
         warnings.append(f"Posting kit could not be made: {kit_box.get('error', 'timed out')}")

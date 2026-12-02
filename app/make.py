@@ -11,6 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from app.config import get_settings
 from app.pipeline.short import VideoOptions, make_short
 from app.pipeline.tts import VOICES
 
@@ -21,8 +22,8 @@ def main() -> int:
     ap.add_argument("--file", type=Path, help="read the voiceover text from this file")
     ap.add_argument("--voice", choices=list(VOICES), help="Edge TTS voice (default from .env)")
     ap.add_argument("--out", type=Path, help="output folder (default output/videos/<timestamp>)")
-    ap.add_argument("--captions", choices=["devanagari", "roman"], default="devanagari",
-                    help="caption script: as written (devanagari) or Roman Hinglish")
+    ap.add_argument("--captions", choices=["devanagari", "roman"],
+                    help="caption script: as written (devanagari) or Roman Hinglish (default from Settings)")
     ap.add_argument("--media", type=Path, nargs="*", default=[],
                     help="your own images/clips; each is placed in the scene it fits best")
     ap.add_argument("--post-language", choices=["hinglish", "hindi", "mixed"],
@@ -55,7 +56,8 @@ def main() -> int:
         music=False if args.no_music else None, sfx=False if args.no_sfx else None,
         watermark=False if args.no_watermark else None, progress_bar=False if args.no_progress else None)
     result = make_short(text, voice=args.voice, out_dir=args.out, on_stage=on_stage,
-                        caption_script=args.captions, uploads=args.media, options=options,
+                        caption_script=args.captions or get_settings().default_caption_script,
+                        uploads=args.media, options=options,
                         post_language=args.post_language)
     sources: dict[str, int] = {}
     for a in result.assets:

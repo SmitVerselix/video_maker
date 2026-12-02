@@ -10,14 +10,14 @@
     * { box-sizing: border-box; }
     body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
     header { border-bottom:1px solid var(--line); }
-    header .in { max-width:820px; margin:0 auto; padding:16px 24px; display:flex; align-items:center; gap:28px; }
+    header .in { max-width:{{ width | default(820) }}px; margin:0 auto; padding:16px 24px; display:flex; align-items:center; gap:28px; }
     .logo { font-weight:800; letter-spacing:.06em; font-size:18px; }
     .logo span { color:var(--purple); }
     nav { display:flex; gap:6px; }
     nav a { color:var(--muted); text-decoration:none; padding:6px 12px; border-radius:8px; font-weight:600; font-size:14px; }
     nav a:hover { color:var(--text); }
     nav a.active { color:var(--text); background:var(--panel); }
-    main { max-width:820px; margin:0 auto; padding:36px 24px 64px; }
+    main { max-width:{{ width | default(820) }}px; margin:0 auto; padding:36px 24px 64px; }
     h1 { margin:0; font-size:24px; }
     .tag { color:var(--muted); margin:4px 0 28px; }
     .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:8px 0; }
@@ -29,6 +29,16 @@
     button { background:var(--purple); color:white; border:0; border-radius:10px; padding:10px 18px; font:inherit; font-weight:600; cursor:pointer; }
     button.secondary { background:transparent; border:1px solid var(--line); color:var(--text); }
     button:disabled { opacity:.6; cursor:wait; }
+    button.danger { background:transparent; border:1px solid #5b2a33; color:var(--fail); }
+    .btn { display:inline-block; background:var(--purple); color:white; border-radius:10px; padding:10px 18px; font-weight:600; text-decoration:none; }
+    .btn.secondary { background:transparent; border:1px solid var(--line); color:var(--text); }
+    input, select, textarea { background:var(--field); color:var(--text); border:1px solid var(--line); border-radius:10px;
+                              padding:10px 12px; font:inherit; }
+    input:focus, select:focus, textarea:focus { outline:2px solid var(--purple); outline-offset:-1px; }
+    .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:700; letter-spacing:.04em; }
+    .pill.done { background:#163322; color:var(--ok); } .pill.failed { background:#3a1820; color:var(--fail); }
+    .pill.running, .pill.queued { background:#2a1f45; color:var(--purple-soft); } .pill.posted { background:#2a1f45; color:var(--purple-soft); }
+    .muted { color:var(--muted); }
     a { color:var(--purple-soft); }
     footer { margin-top:32px; color:var(--muted); font-size:13px; }
     {% block style %}{% endblock %}
@@ -38,13 +48,31 @@
 <header><div class="in">
   <div class="logo">VOID<span>RUSH</span></div>
   <nav>
-    <a href="/" class="{{ 'active' if page == 'status' }}">Status</a>
+    <a href="/" class="{{ 'active' if page == 'generate' }}">Generate</a>
+    <a href="/library" class="{{ 'active' if page == 'library' }}">Library</a>
     <a href="/settings" class="{{ 'active' if page == 'settings' }}">Settings</a>
+    <a href="/status" class="{{ 'active' if page == 'status' }}">Status</a>
   </nav>
 </div></header>
 <main>
 {% block content %}{% endblock %}
 </main>
+<script>
+  // Shared helpers. State-changing requests carry X-Voidrush so other websites can't forge them.
+  async function api(url, opts = {}) {
+    const headers = { "X-Voidrush": "1", ...(opts.headers || {}) };
+    if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.json); }
+    const res = await fetch(url, { ...opts, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || data.detail || res.statusText);
+    return data;
+  }
+  async function copyText(button, text) {
+    try { await navigator.clipboard.writeText(text); }
+    catch { const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); }
+    const old = button.textContent; button.textContent = "Copied ✓"; setTimeout(() => (button.textContent = old), 1400);
+  }
+</script>
 {% block script %}{% endblock %}
 </body>
 </html>
