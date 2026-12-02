@@ -23,7 +23,32 @@
   },
   "video": {
     "fps": 30,
-    "short_size": [1080, 1920],
+    "short_size": [
+      1080,
+      1920
+    ],
     "tail_seconds": 0.6
+  },
+  "branding": {
+    "intro": true,
+    "intro_seconds": 1.0,
+    "outro": true,
+    "outro_seconds": 2.0,
+    "cta_button": "FOLLOW",
+    "watermark": true,
+    "watermark_height": 44,
+    "watermark_opacity": 0.75,
+    "watermark_x": 48,
+    "watermark_y": 96,
+    "progress_bar": true,
+    "progress_height": 10
+  },
+  "audio": {
+    "music": true,
+    "sfx": true,
+    "music_db": -20,
+    "music_gap_boost_db": 7,
+    "sfx_db": -7,
+    "music_feature_db": -5
   }
 }

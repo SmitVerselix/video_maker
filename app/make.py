@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from app.pipeline.short import make_short
+from app.pipeline.short import VideoOptions, make_short
 from app.pipeline.tts import VOICES
 
 
@@ -25,6 +25,9 @@ def main() -> int:
                     help="caption script: as written (devanagari) or Roman Hinglish")
     ap.add_argument("--media", type=Path, nargs="*", default=[],
                     help="your own images/clips; each is placed in the scene it fits best")
+    for flag, what in (("intro", "1 s logo intro"), ("outro", "follow end card"), ("music", "background music"),
+                       ("sfx", "sound effects"), ("watermark", "corner logo"), ("progress", "progress bar")):
+        ap.add_argument(f"--no-{flag}", action="store_true", help=f"leave out the {what}")
     args = ap.parse_args()
     for m in args.media:
         if not m.is_file():
@@ -45,8 +48,12 @@ def main() -> int:
             last["stage"] = name
         print(f"\r  {name:<9} {p * 100:5.1f}%", end="", flush=True)
 
+    options = VideoOptions.from_theme(
+        intro=False if args.no_intro else None, outro=False if args.no_outro else None,
+        music=False if args.no_music else None, sfx=False if args.no_sfx else None,
+        watermark=False if args.no_watermark else None, progress_bar=False if args.no_progress else None)
     result = make_short(text, voice=args.voice, out_dir=args.out, on_stage=on_stage,
-                        caption_script=args.captions, uploads=args.media)
+                        caption_script=args.captions, uploads=args.media, options=options)
     sources: dict[str, int] = {}
     for a in result.assets:
         sources[a.source] = sources.get(a.source, 0) + 1

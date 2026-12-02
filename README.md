@@ -2,7 +2,7 @@
 
 Paste a Hindi voiceover script → get a finished YouTube Short (or long video) plus the title, description, hashtags, tags, pinned comment, thumbnail and Instagram caption to post it with. Runs locally, free services only. See [PLAN.md](PLAN.md) for the full design.
 
-**Status:** Phases 1–3 done. A script becomes a 1080×1920 Short: Hindi voiceover, scenes with free photos, animated motion graphics and your own media (planned by Gemini), and word-by-word highlighted captions (Devanagari or Roman Hinglish). The browser Generate page arrives in Phase 6.
+**Status:** Phases 1–4 done. A script becomes a 1080×1920 Short: Hindi voiceover, scenes with free photos, animated motion graphics and your own media (planned by Gemini), word-by-word highlighted captions (Devanagari or Roman Hinglish), original background music and sound effects made in code, and VOIDRUSH branding (intro, end card, watermark, progress bar). The browser Generate page arrives in Phase 6.
 
 ## Make a Short (command line, until the web page arrives)
 
@@ -17,6 +17,9 @@ Paste a Hindi voiceover script → get a finished YouTube Short (or long video) 
 | `--captions devanagari` / `roman` | Captions as written, or Roman Hinglish ("kaise bana?") |
 | `--media FILE ...` | Your own images/clips; each goes into the scene it fits best |
 | `--voice` | `hi-IN-MadhurNeural` (default) or `hi-IN-SwaraNeural` |
+| `--no-intro`, `--no-outro`, `--no-music`, `--no-sfx`, `--no-watermark`, `--no-progress` | Leave out that element for this video |
+
+Defaults for all of these, plus colours, caption style, music/SFX levels and the FOLLOW button text, live in [assets/brand/theme.json](assets/brand/theme.json). To use your own logo, save a transparent PNG as `assets/brand/logo.png`.
 
 `scenes.json` in the output folder shows which visual each scene got and why (including fallbacks). `meta.json` lists stock footage credits.
 

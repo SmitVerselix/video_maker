@@ -9,6 +9,9 @@ pillow>=13,<14
 uharfbuzz>=0.57,<1
 freetype-py>=2.5,<3
 
+# Audio synthesis (music + sound effects made in code)
+numpy>=2,<3
+
 # Voice + media + web APIs (Gemini, Pexels, Pixabay, Pollinations)
 httpx>=0.28,<1
 edge-tts>=7.4,<8

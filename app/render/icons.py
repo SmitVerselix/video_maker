@@ -20,7 +20,7 @@ ICONS = [
     "computer", "rocket_launch", "star", "diamond", "lock", "help", "psychology", "lightbulb", "timer",
     "history", "explore", "science", "auto_awesome", "workspace_premium", "military_tech", "celebration",
     "warning", "new_releases", "subscriptions", "movie", "person", "sports_soccer", "school", "savings",
-    "handshake", "query_stats",
+    "handshake", "query_stats", "notifications_active",
 ]
 
 

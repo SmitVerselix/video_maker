@@ -6,10 +6,12 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
+from app.audio.mixer import MixLevels, SfxEvent, mix
+from app.audio.synth import make_music
 from app.brand import theme
 from app.config import OUTPUT_DIR, get_settings
 from app.media import media_duration
@@ -20,6 +22,8 @@ from app.pipeline.scenes import split_scenes
 from app.pipeline.transliterate import to_roman
 from app.pipeline.tts import synthesize
 from app.pipeline.visuals import SceneAsset, VisualResolver
+from app.render.background import MotionBackdrop
+from app.render.branding import IntroSting, OutroCTA, ProgressBar, Watermark
 from app.render.scene_track import SceneTrack
 from app.render.writer import render_video
 from app.services.gemini import Gemini
@@ -30,7 +34,29 @@ SHORTS_MAX_SECONDS = 180
 CAPTION_SCRIPTS = ("devanagari", "roman")
 
 # Share of the overall progress bar each stage ends at.
-_P = {"voice": 0.0, "captions": 0.06, "planning": 0.08, "visuals": 0.12, "render": 0.30, "done": 1.0}
+_P = {"voice": 0.0, "captions": 0.06, "planning": 0.08, "visuals": 0.12, "audio": 0.28, "render": 0.30, "done": 1.0}
+
+
+@dataclass
+class VideoOptions:
+    """Per-video switches. Defaults come from assets/brand/theme.json."""
+
+    intro: bool = True
+    outro: bool = True
+    music: bool = True
+    sfx: bool = True
+    watermark: bool = True
+    progress_bar: bool = True
+
+    @classmethod
+    def from_theme(cls, **overrides) -> VideoOptions:
+        b, a = theme().get("branding", {}), theme().get("audio", {})
+        opts = cls(intro=b.get("intro", True), outro=b.get("outro", True), music=a.get("music", True),
+                   sfx=a.get("sfx", True), watermark=b.get("watermark", True), progress_bar=b.get("progress_bar", True))
+        for k, v in overrides.items():
+            if v is not None:
+                setattr(opts, k, v)
+        return opts
 
 
 @dataclass
@@ -75,6 +101,7 @@ def make_short(
     uploads: list[Path] | None = None,
     gemini: Gemini | None = None,
     resolver: VisualResolver | None = None,
+    options: VideoOptions | None = None,
 ) -> ShortResult:
     script = clean_script(script)
     if not script:
@@ -82,6 +109,7 @@ def make_short(
     if caption_script not in CAPTION_SCRIPTS:
         raise ValueError(f"caption_script must be one of {CAPTION_SCRIPTS}")
     voice = voice or get_settings().default_voice
+    options = options or VideoOptions.from_theme()
     gemini = gemini if gemini is not None else Gemini.from_settings()
     folder = out_dir or OUTPUT_DIR / "videos" / datetime.now().strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True, exist_ok=True)
@@ -115,9 +143,13 @@ def make_short(
     tts_words = synthesize(script, voice_path, voice)
     audio_seconds = media_duration(voice_path)
     dump("tts_words.json", [w.to_dict() for w in tts_words])
-    duration = audio_seconds + vcfg["tail_seconds"]
-    if duration > SHORTS_MAX_SECONDS:
-        warnings.append(f"Video is {duration:.0f}s; YouTube Shorts must be {SHORTS_MAX_SECONDS}s or less.")
+    duration = audio_seconds + vcfg["tail_seconds"]  # the narrated part ("content")
+    bcfg = theme().get("branding", {})
+    intro_len = float(bcfg.get("intro_seconds", 1.0)) if options.intro else 0.0
+    outro_len = float(bcfg.get("outro_seconds", 2.0)) if options.outro else 0.0
+    total = intro_len + duration + outro_len
+    if total > SHORTS_MAX_SECONDS:
+        warnings.append(f"Video is {total:.0f}s; YouTube Shorts must be {SHORTS_MAX_SECONDS}s or less.")
 
     # 2. Captions
     stage("captions", _P["captions"])
@@ -151,27 +183,54 @@ def make_short(
         for s, p, a in zip(scenes, plans, assets)
     ])
 
-    # 5. Render
+    # 5. Audio: voice + original music + sound effects
+    stage("audio", _P["audio"])
     track = SceneTrack(scenes, assets, size, fps)
+    events = _sound_effects(scenes, assets, track, intro_len, duration, outro_len) if options.sfx else []
+    music = make_music(total, seed) if options.music else None
+    acfg = theme().get("audio", {})
+    levels = MixLevels(acfg.get("music_db", -20), acfg.get("music_gap_boost_db", 7), acfg.get("sfx_db", -7))
+    features = [r for r in ((0.0, intro_len), (intro_len + duration, total)) if r[1] > r[0]]
+    levels.music_feature_db = acfg.get("music_feature_db", -5)
+    audio_path = mix(folder / "mix.wav", total, voice_path, voice_offset=intro_len, music=music,
+                     events=events, levels=levels, feature_ranges=features)
+
+    # 6. Render: intro → scenes + captions → outro, with watermark and progress bar
     captions = CaptionRenderer(group_words(caption_words), size)
+    backdrop = MotionBackdrop(size)
+    intro = IntroSting(size, backdrop, intro_len) if intro_len else None
+    outro = OutroCTA(size, backdrop, outro_len) if outro_len else None
+    watermark = Watermark(size) if options.watermark else None
+    progress = ProgressBar(size, total) if options.progress_bar else None
 
     def draw(t: float):
-        frame = track.frame(t)
-        captions.draw(frame, t)
+        tc = t - intro_len
+        if intro and t < intro_len:
+            frame = intro.frame(t)
+        elif outro and tc >= duration:
+            frame = outro.frame(tc - duration)
+        else:
+            frame = track.frame(tc)
+            captions.draw(frame, tc)
+            if watermark:
+                watermark.draw(frame)
+        if progress:
+            progress.draw(frame, t)
         return frame
 
     stage("render", _P["render"])
     try:
-        video = render_video(folder / "video.mp4", size, fps, duration, draw, audio_path=voice_path,
+        video = render_video(folder / "video.mp4", size, fps, total, draw, audio_path=audio_path,
                              progress=lambda p: stage("render", _P["render"] + (1 - _P["render"]) * p))
     finally:
         track.close()
     stage("done", _P["done"])
 
     credits = sorted({a.credit for a in assets if a.credit})
-    result = ShortResult(folder, video, duration, caption_words, assets, time.monotonic() - started, warnings)
+    result = ShortResult(folder, video, total, caption_words, assets, time.monotonic() - started, warnings)
     dump("meta.json", {
-        "voice": voice, "caption_script": caption_script, "duration": round(duration, 2),
+        "voice": voice, "caption_script": caption_script, "duration": round(total, 2),
+        "options": asdict(options), "sound_effects": len(events),
         "words": len(words), "scenes": len(scenes),
         "visual_sources": {src: sum(a.source == src for a in assets) for src in sorted({a.source for a in assets})},
         "gemini_model": gemini.model_in_use if gemini else None,
@@ -180,3 +239,26 @@ def make_short(
         "created": datetime.now().isoformat(timespec="seconds"),
     })
     return result
+
+
+def _sound_effects(scenes, assets, track: SceneTrack, intro_len: float, content: float,
+                   outro_len: float) -> list[SfxEvent]:
+    """Where sound effects go: impact on the intro, whoosh on cuts, pops on graphic beats,
+    a riser into a closing question, and a whoosh + pop for the outro."""
+    events: list[SfxEvent] = []
+    if intro_len:
+        events.append(SfxEvent(0.0, "impact"))
+        events.append(SfxEvent(intro_len, "whoosh", gain_db=-3, variant=2))
+    for i, scene in enumerate(scenes[1:], start=1):
+        at = intro_len + scene.start
+        asset = assets[i]
+        if i == len(scenes) - 1 and asset.kind == "graphic" and asset.graphic.template == "question":
+            events.append(SfxEvent(at, "riser", gain_db=-4))
+            events.append(SfxEvent(at, "impact", gain_db=-8))
+        else:
+            events.append(SfxEvent(at, "whoosh", gain_db=-2, variant=i))
+    events += [SfxEvent(intro_len + t, kind, gain_db=-6) for t, kind in track.graphic_events()]
+    if outro_len:
+        events.append(SfxEvent(intro_len + content, "whoosh", gain_db=-2, variant=1))
+        events.append(SfxEvent(intro_len + content + 0.3, "pop", gain_db=-3))
+    return sorted(events, key=lambda e: e.at)

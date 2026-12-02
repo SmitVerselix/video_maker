@@ -178,7 +178,7 @@ On Windows, `setup.bat` / `run.bat` can be double-clicked.
 
 **Free keys you'll need:** Gemini (Google AI Studio), Pexels, Pixabay. Pollinations and Edge TTS need no key.
 
-Measured in Phase 2 (Intel i5-10400, no GPU): a 58 sec Short (voice + captions + background) takes about 70 sec in total. Stock footage and music (Phases 3–4) will add some time.
+Measured in Phase 4 (Intel i5-10400, no GPU): a 60 sec Short with photos, motion graphics, music, SFX and branding takes about 2 minutes in total (rendering is ~95% of that). Phase 8 adds parallel rendering.
 
 ---
 
@@ -189,11 +189,11 @@ Measured in Phase 2 (Intel i5-10400, no GPU): a 58 sec Short (voice + captions +
 | 1 ✅ | **Foundation + risk checks** — repo skeleton, setup/run scripts, `.env` handling. Spike: render Devanagari captions correctly (conjuncts like क्ष, त्र, matras). Spike: Edge TTS Hindi word timestamps | A test frame shows correct Hindi text, and the TTS returns word timings, on Mac and Windows |
 | 2 ✅ | **Core Short** — script → Edge TTS → word-highlight captions → plain branded background → 1080×1920 MP4 | A 60–90 sec Short with synced captions plays correctly |
 | 3 ✅ | **Visuals** — scenes planned by Gemini (auto-picks a working free model): free CC0/public-domain photos from Openverse (brand colour grade, framed layout for wide photos), 7 motion-graphic templates (headline, stat, question, list, versus, timeline, kinetic) with Material Icons, your uploads, Roman Hinglish captions; optional stock video (Pexels/Pixabay) and AI images (Pollinations); never shows numbers that aren't in the script | Every scene gets a relevant visual automatically |
-| 4 | **Audio + branding** — synth music bed, SFX on cuts, ducking, text logo, intro sting, outro CTA, progress bar | Finished-looking Short in VOIDRUSH style |
+| 4 ✅ | **Audio + branding** — original synth music made in code (key/tempo/chords vary per video), code-made SFX (whoosh on cuts, impact intro, pops on graphic beats, riser into the closing question), music ducks under the voice and plays up in intro/outro, −14 LUFS; VOIDRUSH wordmark (or your assets/brand/logo.png), 1 s intro sting, 2 s FOLLOW end card, corner watermark, top progress bar; every element switchable (theme.json or --no-intro/--no-outro/--no-music/--no-sfx/--no-watermark/--no-progress) | Finished-looking Short in VOIDRUSH style |
 | 5 | **Posting kit** — Gemini metadata (per-video language), thumbnail generator, Instagram caption | All copy fields + thumbnail produced |
 | 6 | **Web app + library** — Generate page with progress, video page with copy buttons, library with Posted toggle, settings | Full flow in the browser: paste → download → copy |
 | 7 | **Long-form 16:9** — 1920×1080 layout, bottom subtitle style, `.srt` export, horizontal stock, longer-script scene planning | A 5–10 min horizontal video renders correctly |
-| 8 | **Hardening** — tests, error messages, retries, clean install test on Mac + Windows + Linux, README | A fresh clone works on all three OSes |
+| 8 | **Hardening** — parallel rendering across CPU cores (renders are ~2× real time on a 6-core laptop), tests, error messages, retries, clean install test on Mac + Windows + Linux, README | A fresh clone works on all three OSes |
 
 ---
 

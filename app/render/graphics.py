@@ -170,6 +170,10 @@ class Card:
 
     def draw(self, frame: Image.Image, t: float) -> None: ...
 
+    def events(self) -> list[tuple[float, str]]:
+        """(seconds into the scene, sound) for moments that should get a sound effect."""
+        return []
+
     def frame(self, t: float) -> Image.Image:
         frame = self.backdrop.frame(t + 3.0)
         self.draw(frame, t)
@@ -180,6 +184,9 @@ class Card:
 
 
 class HeadlineCard(Card):
+    def events(self):
+        return [(0.08, "pop")]
+
     def setup(self):
         self.icon = render_icon(valid_icon(self.spec.icon), 230)
         lines, size = fit_lines(self.spec.headline, 140, 70, 3)
@@ -201,6 +208,9 @@ _NUMBER = re.compile(r"^(.*?)(\d[\d,]*(?:\.\d+)?)(.*)$")
 
 class StatCard(Card):
     COUNT_SECONDS = 0.9
+
+    def events(self):
+        return [(self.COUNT_SECONDS, "pop")]
 
     def setup(self):
         self.icon = render_icon(valid_icon(self.spec.icon, "trending_up"), 150)
@@ -265,6 +275,9 @@ class ListCard(Card):
         window = max(0.6, min(self.duration * 0.55, 2.8))  # all items visible by mid-scene
         self.reveal = [0.35 + i * (window - 0.35) / n for i in range(n)]
 
+    def events(self):
+        return [(t, "pop") for t in self.reveal]
+
     def draw(self, frame, t):
         p = ease_out(t / 0.3)
         paste_center(frame, self.title, self.cx, 280 + 30 * (1 - p), alpha=p)
@@ -278,6 +291,9 @@ class ListCard(Card):
 
 
 class VersusCard(Card):
+    def events(self):
+        return [(0.32, "pop")]
+
     def setup(self):
         w, h = 460, 520
         covered = 80  # the VS badge overlaps this much of each panel's inner edge
@@ -327,6 +343,10 @@ class TimelineCard(Card):
             below = text_image(*fit_lines(bottom.strip(), 44, 30, 3, max_w=230, font=SEMI), font=SEMI, glow=False)
             self.nodes.append((x, above, below))
         self.draw_seconds = max(0.8, min(self.duration * 0.45, 2.5))  # all steps visible by mid-scene
+
+    def events(self):
+        span = max(1, self.x1 - self.x0)
+        return [((x - self.x0) / span * self.draw_seconds + 0.2, "pop") for x, _, _ in self.nodes]
 
     def draw(self, frame, t):
         p = ease_out(t / 0.3)

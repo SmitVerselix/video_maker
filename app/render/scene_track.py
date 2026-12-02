@@ -37,6 +37,20 @@ class SceneTrack:
         self.black = Image.new("RGB", size, (0, 0, 0))
         self._index = -1
         self._source = None
+        self._cards: dict[int, object] = {}  # graphic cards built early (for sound-effect timing), reused
+
+    def _card(self, scene: Scene):
+        if scene.id not in self._cards:
+            self._cards[scene.id] = make_card(self.assets[scene.id].graphic, self.size, self.backdrop, scene.duration)
+        return self._cards[scene.id]
+
+    def graphic_events(self) -> list[tuple[float, str]]:
+        """Sound-effect moments from all graphic scenes, in content time."""
+        out = []
+        for scene in self.scenes:
+            if self.assets[scene.id].kind == "graphic":
+                out += [(scene.start + t, kind) for t, kind in self._card(scene).events() if t < scene.duration]
+        return out
 
     def _open(self, i: int):
         scene = self.scenes[i]
@@ -49,7 +63,7 @@ class SceneTrack:
                                     grade=asset.source != "upload")
             except OSError:  # unreadable file: show the scene's graphic instead
                 pass
-        return make_card(asset.graphic, self.size, self.backdrop, scene.duration)
+        return self._card(scene)
 
     def frame(self, t: float) -> Image.Image:
         i = self._index if self._index >= 0 else 0
