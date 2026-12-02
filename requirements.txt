@@ -1,0 +1,14 @@
+# Web app
+fastapi>=0.165,<1
+uvicorn[standard]>=0.55,<1
+jinja2>=3.1,<4
+python-dotenv>=1.2,<2
+
+# Text rendering (Hindi shaping without system libraries)
+pillow>=13,<14
+uharfbuzz>=0.57,<1
+freetype-py>=2.5,<3
+
+# Voice + media
+edge-tts>=7.4,<8
+imageio-ffmpeg>=0.8,<1

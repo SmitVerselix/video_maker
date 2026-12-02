@@ -1,0 +1,11 @@
+[project]
+name = "voidrush-video-maker"
+version = "0.1.0"
+description = "Paste a Hindi script, get a finished YouTube Short plus everything needed to post it."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["online: needs internet (run with: pytest -m online)"]
+addopts = "-m 'not online'"

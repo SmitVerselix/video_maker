@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VOIDRUSH Video Maker</title>
+  <style>
+    :root { --bg:#0b0a10; --panel:#16141f; --line:#2a2638; --text:#ece9f5; --muted:#9a94ad; --purple:#8b5cf6; --ok:#4ade80; --warn:#fbbf24; --fail:#f87171; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { max-width:820px; margin:0 auto; padding:48px 24px; }
+    h1 { margin:0; font-size:28px; letter-spacing:.04em; }
+    h1 span { color:var(--purple); }
+    .tag { color:var(--muted); margin:4px 0 32px; }
+    .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:8px 0; }
+    .row { display:grid; grid-template-columns:64px 190px 1fr; gap:12px; padding:10px 20px; border-top:1px solid var(--line); align-items:baseline; }
+    .row:first-child { border-top:0; }
+    .badge { font-size:12px; font-weight:700; letter-spacing:.06em; }
+    .OK { color:var(--ok); } .WARN { color:var(--warn); } .FAIL { color:var(--fail); }
+    .detail { color:var(--muted); font-size:13px; word-break:break-all; }
+    button { margin-top:20px; background:var(--purple); color:white; border:0; border-radius:10px; padding:10px 18px; font:inherit; font-weight:600; cursor:pointer; }
+    button:disabled { opacity:.6; cursor:wait; }
+    #tts { margin-left:12px; color:var(--muted); }
+    footer { margin-top:32px; color:var(--muted); font-size:13px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>VOID<span>RUSH</span> Video Maker</h1>
+  <p class="tag">The Internet. Unfiltered. · Setup check</p>
+
+  <div class="panel">
+    {% for c in checks %}
+    {% set state = "OK" if c.ok else ("FAIL" if c.required else "WARN") %}
+    <div class="row">
+      <span class="badge {{ state }}">{{ state }}</span>
+      <span>{{ c.name }}</span>
+      <span class="detail">{{ c.detail }}</span>
+    </div>
+    {% endfor %}
+  </div>
+
+  <button id="test">Test Hindi voice (Edge TTS)</button><span id="tts"></span>
+
+  <footer>The Generate page and Library arrive in Phase 6. See PLAN.md.</footer>
+</main>
+<script>
+  document.getElementById("test").addEventListener("click", async (e) => {
+    const btn = e.currentTarget, out = document.getElementById("tts");
+    btn.disabled = true; out.textContent = "Testing…";
+    try {
+      const res = await fetch("/api/health?online=true");
+      const data = await res.json();
+      const c = data.checks.find((x) => x.name.startsWith("Edge TTS"));
+      out.textContent = (c.ok ? "✓ " : "✗ ") + c.detail;
+      out.className = c.ok ? "OK" : "FAIL";
+    } catch (err) {
+      out.textContent = "✗ " + err; out.className = "FAIL";
+    } finally { btn.disabled = false; }
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Secrets
+.env
+
+# Generated
+output/
+data/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
