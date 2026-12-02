@@ -37,19 +37,22 @@ class MixLevels:
     music_feature_db: float = -5.0  # music level in the intro/outro (no narration), relative to the voice
 
 
+CHUNK = 10 * SR  # process long mixes 10 s at a time to keep memory low
+
+
 def decode_mono(path: Path) -> np.ndarray:
     out = subprocess.run([ffmpeg_exe(), "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "1", "-ar", str(SR), "-"],
                          capture_output=True, check=True).stdout
-    return np.frombuffer(out, dtype=np.float32).astype(np.float64)
+    return np.frombuffer(out, dtype=np.float32).copy()
 
 
-def _speech_gate(voice: np.ndarray, n_total: int, offset: int) -> np.ndarray:
-    """0..1 per output sample: 1 while the voice is speaking, smoothed (fast attack, slow release)."""
+def _speech_gate_env(voice: np.ndarray, offset: int) -> tuple[np.ndarray, np.ndarray]:
+    """(times in s, 0..1 gate) at ENV_RATE: 1 while the voice speaks, smoothed (fast attack, slow release)."""
     hop = SR // ENV_RATE
     frames = len(voice) // hop
     if frames == 0:
-        return np.zeros(n_total)
-    rms = np.sqrt(np.mean(voice[: frames * hop].reshape(frames, hop) ** 2, axis=1))
+        return np.array([0.0]), np.array([0.0])
+    rms = np.sqrt(np.mean(voice[: frames * hop].reshape(frames, hop).astype(np.float64) ** 2, axis=1))
     threshold = max(np.percentile(rms, 90) * 0.12, 1e-4)
     target = (rms > threshold).astype(np.float64)
     gate = np.empty_like(target)
@@ -58,7 +61,12 @@ def _speech_gate(voice: np.ndarray, n_total: int, offset: int) -> np.ndarray:
     for i, v in enumerate(target):
         g += (up if v > g else down) * (v - g)
         gate[i] = g
-    times = (np.arange(frames) * hop + offset) / SR
+    return (np.arange(frames) * hop + offset) / SR, gate
+
+
+def _speech_gate(voice: np.ndarray, n_total: int, offset: int) -> np.ndarray:
+    """The gate per output sample (small mixes and tests)."""
+    times, gate = _speech_gate_env(voice, offset)
     return np.interp(np.arange(n_total) / SR, times, gate, left=0.0, right=0.0)
 
 
@@ -72,45 +80,52 @@ def mix(
     levels: MixLevels | None = None,
     feature_ranges: list[tuple[float, float]] | None = None,
 ) -> Path:
-    """``feature_ranges``: (start, end) seconds where the music is the main sound (intro, outro)."""
+    """``feature_ranges``: (start, end) seconds where the music is the main sound (intro, outro).
+    Works in float32 and in 10-second chunks, so a 10-minute mix stays within a few hundred MB."""
     levels = levels or MixLevels()
     n = int(total_seconds * SR)
-    track = np.zeros((n, 2))
+    track = np.zeros((n, 2), dtype=np.float32)
     offset = int(voice_offset * SR)
 
     voice = decode_mono(voice_path)
     _place(track, voice, voice_offset)
-    active = np.abs(voice) > 1e-4
-    voice_rms = float(np.sqrt(np.mean(voice[active] ** 2))) if active.any() else 0.1
+    active = voice[np.abs(voice) > 1e-4]
+    voice_rms = float(np.sqrt(np.mean(active.astype(np.float64) ** 2))) if len(active) else 0.1
     voice_peak = float(np.max(np.abs(voice))) if len(voice) else 0.5
+    del active
 
     if music is not None and len(music):
-        m = np.zeros((n, 2))
-        m[: min(n, len(music))] = music[:n]
-        music_rms = float(np.sqrt(np.mean(m**2))) or 1.0
+        sample = music[::7].astype(np.float64)  # RMS estimate without a full-length copy
+        music_rms = float(np.sqrt(np.mean(sample ** 2))) or 1.0
         base = voice_rms * 10 ** (levels.music_db / 20) / music_rms
-        gate = _speech_gate(voice, n, offset)
         boost = 10 ** (levels.music_gap_boost_db / 20)
-        gain = base * (boost - (boost - 1) * gate)  # full boost in gaps, base level under speech
         feature = voice_rms * 10 ** (levels.music_feature_db / 20) / music_rms
+        # Gain curve at ENV_RATE: base under speech, boosted in gaps, "feature" level in intro/outro
+        env_t = np.arange(int(total_seconds * ENV_RATE) + 2) / ENV_RATE
+        times, gate = _speech_gate_env(voice, offset)
+        gain_env = base * (boost - (boost - 1) * np.interp(env_t, times, gate, left=0.0, right=0.0))
         for start, end in feature_ranges or []:
-            ramp = np.clip(np.minimum(np.arange(n) / SR - start, end - np.arange(n) / SR) / 0.15 + 0.5, 0, 1)
-            gain = np.maximum(gain, feature * ramp)  # 0.15 s ramps in and out
-        track += m * gain[:, None]
+            ramp = np.clip(np.minimum(env_t - start, end - env_t) / 0.15 + 0.5, 0, 1)
+            gain_env = np.maximum(gain_env, feature * ramp)  # 0.15 s ramps in and out
+        usable = min(n, len(music))
+        for a in range(0, usable, CHUNK):
+            b = min(a + CHUNK, usable)
+            g = np.interp(np.arange(a, b) / SR, env_t, gain_env).astype(np.float32)
+            track[a:b] += music[a:b] * g[:, None]
 
     for ev in events or []:
         s = sound(ev.kind, ev.variant)
         g = voice_peak * 10 ** ((levels.sfx_db + ev.gain_db) / 20)
         _place(track, s, max(0.0, ev.at - lead_in(ev.kind)), g)
 
-    peak = float(np.max(np.abs(track))) or 1.0
-    if peak > 0.98:
-        track *= 0.98 / peak
-    pcm = (np.clip(track, -1, 1) * 32767).astype("<i2")
+    peak = max((float(np.max(np.abs(track[a:a + CHUNK]))) for a in range(0, n, CHUNK)), default=0.0) or 1.0
+    scale = 0.98 / peak if peak > 0.98 else 1.0
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(out_path), "wb") as w:
         w.setnchannels(2)
         w.setsampwidth(2)
         w.setframerate(SR)
-        w.writeframes(pcm.tobytes())
+        for a in range(0, n, CHUNK):
+            chunk = np.clip(track[a:a + CHUNK] * scale, -1, 1)
+            w.writeframes((chunk * 32767).astype("<i2").tobytes())
     return out_path

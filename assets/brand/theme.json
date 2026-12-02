@@ -27,7 +27,11 @@
       1080,
       1920
     ],
-    "tail_seconds": 0.6
+    "tail_seconds": 0.6,
+    "long_size": [
+      1920,
+      1080
+    ]
   },
   "branding": {
     "intro": true,
@@ -68,5 +72,14 @@
     "description_footer": [
       "🔔 Follow VOIDRUSH for daily internet stories"
     ]
+  },
+  "subtitles": {
+    "font": "Poppins-Bold.ttf",
+    "size": 54,
+    "max_chars_per_line": 46,
+    "max_lines": 2,
+    "bottom_margin": 70,
+    "box_opacity": 0.6,
+    "max_seconds": 6.0
   }
 }

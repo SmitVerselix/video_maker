@@ -24,6 +24,7 @@ class JobRequest:
     post_language: str | None = None
     options: dict = field(default_factory=dict)  # VideoOptions overrides (intro, outro, music, ...)
     uploads: list[str] = field(default_factory=list)  # file names inside <folder>/uploads/
+    video_format: str = "short"
 
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -70,7 +71,7 @@ def retry(video_id: str) -> str:
     if (old.folder / "uploads").exists():
         shutil.copytree(old.folder / "uploads", new_folder / "uploads")
     req.save(new_folder)
-    library.create(new_id)
+    library.create(new_id, video_format=req.video_format)
     submit(new_id)
     return new_id
 
@@ -109,7 +110,7 @@ def run_job(video_id: str) -> None:
         result = make_short(
             req.script, voice=req.voice, out_dir=folder, on_stage=on_stage, caption_script=req.caption_script,
             uploads=[u for u in uploads if u.exists()], options=VideoOptions.from_theme(**req.options),
-            post_language=req.post_language)
+            post_language=req.post_language, video_format=req.video_format)
     except Exception as e:  # noqa: BLE001 - report every failure to the user
         log.exception("Video %s failed", video_id)
         library.update(video_id, status="failed", error=_friendly(e))
@@ -117,7 +118,7 @@ def run_job(video_id: str) -> None:
     title = (result.posting.titles[0] if result.posting and result.posting.titles
              else " ".join(req.script.split()[:8]))
     library.update(video_id, status="done", stage="done", progress=1.0, title=title,
-                   duration=round(result.duration, 1))
+                   duration=round(result.duration, 1), format=req.video_format)
 
 
 def _run_forever() -> None:

@@ -51,9 +51,11 @@ def _hindi_shaping() -> Check:
 
         conjunct = len(shape_glyph_ids("क्ष")) == 1  # क + ् + ष → one ligature glyph
         reorder = shape_glyph_ids("कि")[0] != shape_glyph_ids("क")[0]  # ि drawn before क
+        mixed = shape_glyph_ids("Jimmy कि")[-2] != shape_glyph_ids("क")[0]  # Hindi after English still shaped
         rendered = render_line("नमस्ते VOIDRUSH", 48).mask.getbbox() is not None
-        ok = conjunct and reorder and rendered
-        return Check("Hindi text shaping", ok, f"conjuncts={conjunct} matra_reorder={reorder} render={rendered}")
+        ok = conjunct and reorder and mixed and rendered
+        return Check("Hindi text shaping", ok,
+                     f"conjuncts={conjunct} matra_reorder={reorder} mixed_lines={mixed} render={rendered}")
     except Exception as e:  # noqa: BLE001
         return Check("Hindi text shaping", False, str(e))
 

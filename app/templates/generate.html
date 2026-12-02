@@ -36,6 +36,15 @@
 
   <form id="form" autocomplete="off">
     <div class="card">
+      <label class="h">Format</label>
+      <div class="seg" style="max-width:520px">
+        <label><input type="radio" name="video_format" value="short" checked><span>Short · 9:16 vertical</span></label>
+        <label><input type="radio" name="video_format" value="long"><span>Long video · 16:9</span></label>
+      </div>
+      <p class="note" id="format-note" style="margin:10px 0 0"></p>
+    </div>
+
+    <div class="card">
       <label class="h" for="script">Voiceover script</label>
       <textarea id="script" name="script" maxlength="{{ max_chars }}" required
                 placeholder="Jimmy Donaldson, जिन्हें दुनिया MrBeast के नाम से जानती है। …"></textarea>
@@ -52,7 +61,7 @@
         </select>
       </div>
       <div>
-        <label class="h">Captions</label>
+        <label class="h" id="captions-label">Captions</label>
         <div class="seg">
           <label><input type="radio" name="caption_script" value="devanagari" {{ 'checked' if defaults.caption_script == 'devanagari' }}><span>हिंदी</span></label>
           <label><input type="radio" name="caption_script" value="roman" {{ 'checked' if defaults.caption_script == 'roman' }}><span>Hinglish</span></label>
@@ -89,7 +98,7 @@
 
     <div class="go">
       <button type="submit" id="go">Generate video</button>
-      <span id="msg" class="note">Takes about 2 minutes. You can keep using your computer meanwhile.</span>
+      <span id="msg" class="note">A Short takes about 2 minutes. You can keep using your computer meanwhile.</span>
     </div>
   </form>
 {% endblock %}
@@ -99,18 +108,37 @@
   const count = document.getElementById("count"), estimate = document.getElementById("estimate");
   const WORDS_PER_SECOND = 2.05;  // measured: Day 01 script, 117 words → 57 s of Edge TTS Hindi narration
 
+  const fmt = () => form.querySelector('input[name="video_format"]:checked').value;
+  const FORMAT_NOTES = {
+    short: "1080×1920 YouTube Short with word-by-word highlighted captions. Aim for 60–90 seconds.",
+    long: "1920×1080 video with bottom subtitles, a captions.srt file and chapters in the description. Rendering takes about twice the video's length (a 5-minute video ≈ 10 minutes).",
+  };
+  const clock = (s) => s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${s} s`;
+
   function updateCount() {
     const words = script.value.trim() ? script.value.trim().split(/\s+/).length : 0;
     const seconds = Math.round(words / WORDS_PER_SECOND) + 3;  // + intro/outro
+    const long = fmt() === "long";
+    document.getElementById("format-note").textContent = FORMAT_NOTES[fmt()];
+    document.getElementById("captions-label").textContent = long ? "Subtitles" : "Captions";
     count.textContent = `${words} words · ${script.value.length}/{{ max_chars }} characters`;
     if (!words) { estimate.textContent = ""; return; }
-    estimate.textContent = `≈ ${seconds} s video`;
-    estimate.className = seconds > 180 ? "warn" : (seconds < 30 || seconds > 95 ? "warn" : "");
-    if (seconds > 180) estimate.textContent += " · too long for Shorts (max 180 s)";
-    else if (seconds > 95) estimate.textContent += " · longer than your 60–90 s target";
-    else if (seconds < 30) estimate.textContent += " · short; aim for 60–90 s";
+    estimate.textContent = `≈ ${clock(seconds)} video`;
+    let note = "";
+    if (!long) {
+      if (seconds > 180) note = " · too long for Shorts (max 180 s): choose Long video";
+      else if (seconds > 95) note = " · longer than your 60–90 s target";
+      else if (seconds < 30) note = " · short; aim for 60–90 s";
+    } else {
+      if (seconds > 900) note = " · over 15 minutes: uploading needs a verified YouTube account";
+      else if (seconds < 120) note = " · short for a long video; a Short may suit it better";
+      if (seconds > 60) note += ` · rendering ≈ ${clock(Math.round(seconds * 2))}`;
+    }
+    estimate.textContent += note;
+    estimate.className = note && !note.startsWith(" · rendering") ? "warn" : "";
   }
   script.addEventListener("input", updateCount);
+  form.querySelectorAll('input[name="video_format"]').forEach((r) => r.addEventListener("change", updateCount));
 
   // ---- uploads ----
   const drop = document.getElementById("drop"), input = document.getElementById("media"), list = document.getElementById("files");
@@ -144,6 +172,7 @@
     data.append("voice", document.getElementById("voice").value);
     data.append("caption_script", form.querySelector('input[name="caption_script"]:checked').value);
     data.append("post_language", document.getElementById("post_language").value);
+    data.append("video_format", fmt());
     const options = {};
     form.querySelectorAll("[data-option]").forEach((c) => (options[c.dataset.option] = c.checked));
     data.append("options", JSON.stringify(options));

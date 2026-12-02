@@ -51,6 +51,8 @@ class PostingKit:
     thumbnail_highlight: str
     source: str = "offline"  # "gemini" or "offline"
     checklist: list[str] = field(default_factory=list)
+    video_format: str = "short"
+    chapters: list[dict] = field(default_factory=list)  # [{"start": seconds, "title": str}] (long videos)
 
     @property
     def tags_text(self) -> str:
@@ -141,27 +143,52 @@ def _footer(hashtags: list[str]) -> str:
     return "\n\n".join(parts)
 
 
-def _finish_description(body: str, hashtags: list[str]) -> str:
+def _finish_description(body: str, hashtags: list[str], chapters: list[dict] | None = None) -> str:
     body = re.sub(r"(?m)^\s*(#\S+\s*)+$", "", body or "").strip()  # hashtags go in our footer only
+    if chapters:
+        body += "\n\n" + chapters_text(chapters)
     return (body + "\n\n" + _footer(hashtags)).strip()[:4900]
 
 
-def checklist(language: str, used_ai_images: bool) -> list[str]:
+def _stamp(seconds: float) -> str:
+    s = int(seconds)
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+
+
+def chapters_text(chapters: list[dict]) -> str:
+    return "\n".join(f"{_stamp(c['start'])} {c['title']}" for c in chapters)
+
+
+def checklist(language: str, used_ai_images: bool, video_format: str = "short", duration: float = 0.0) -> list[str]:
     cfg = theme().get("posting", {})
     ai = ("AI use (altered or synthetic content): **Yes**, because this video contains AI-generated images of "
           "realistic scenes." if used_ai_images else
           "AI use (altered or synthetic content): **No** is typical for this video: a synthetic narrator "
           "voice, free photos, code-made graphics and music aren't realistic depictions of real people or events. "
           "Choose Yes if you add realistic AI footage of real people, places or events.")
-    return [
+    items = [
         f"Category: {cfg.get('category', 'Entertainment')}",
         "Audience: No, it's not made for kids",
         ai,
         f"Video language: {'Hindi' if language != 'english' else 'English'}",
-        "Thumbnail (Shorts): YouTube Studio on a computer → Content → Shorts → open the Short → Thumbnail → "
-        "Upload file → thumbnail.jpg (needs a verified channel)",
-        "After publishing: post the pinned comment from the channel account and pin it",
     ]
+    if video_format == "long":
+        items += [
+            "Thumbnail: YouTube Studio → Content → Videos → open the video → Thumbnail → Upload file → "
+            "thumbnail.jpg (1280×720; needs a verified channel)",
+            "Subtitles: YouTube Studio → Subtitles → open the video → Add language → Hindi → Add → "
+            "Upload file → With timing → captions.srt",
+            "Chapters are already in the description (they start at 0:00)",
+        ]
+        if duration > 15 * 60:
+            items.append("This video is longer than 15 minutes: uploading it needs a verified YouTube account")
+    else:
+        items.append("Thumbnail (Shorts): YouTube Studio on a computer → Content → Shorts → open the Short → "
+                     "Thumbnail → Upload file → thumbnail.jpg (needs a verified channel)")
+    items.append("After publishing: post the pinned comment from the channel account and pin it")
+    return items
 
 
 # ---------- Gemini ----------
@@ -178,34 +205,44 @@ _SCHEMA = {
         "instagram_hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
         "thumbnail_top": {"type": "STRING"},
         "thumbnail_highlight": {"type": "STRING"},
+        "chapter_titles": {"type": "ARRAY", "items": {"type": "STRING"}},
     },
     "required": ["titles", "description", "hashtags", "tags", "pinned_comment", "instagram_caption",
                  "instagram_hashtags", "thumbnail_top", "thumbnail_highlight"],
 }
 
 
-def _prompt(script: str, language: str) -> tuple[str, str]:
+def _prompt(script: str, language: str, video_format: str = "short",
+            segments: list[str] | None = None) -> tuple[str, str]:
     channel = theme().get("channel_name", "VOIDRUSH")
-    system = f"""You write YouTube Shorts metadata for {channel} ("{theme().get('tagline', '')}"), a faceless Hindi channel about internet culture, YouTubers, streamers, viral trends and interesting stories. Audience: young Indian viewers.
+    kind = "YouTube Shorts" if video_format == "short" else "long-form YouTube video"
+    system = f"""You write {kind} metadata for {channel} ("{theme().get('tagline', '')}"), a faceless Hindi channel about internet culture, YouTubers, streamers, viral trends and interesting stories. Audience: young Indian viewers.
 
 Language for all viewer-facing text: {LANGUAGES[language]}
 
 Write:
 - titles: 3 different options, each under 70 characters, a curiosity hook that is TRUE to the script, at most 1 emoji, no hashtags, not ALL CAPS.
 - description: 2-3 short hook lines about the video, then a one-line call to follow the channel. No hashtags (they are added separately).
-- hashtags: 4-6 relevant hashtags (no spaces). Do not include #Shorts (added automatically).
+- hashtags: 4-6 relevant hashtags (no spaces). Do not include #Shorts.
 - tags: 12-18 search keywords mixing English and Hinglish (e.g. "mrbeast story in hindi", "youtuber facts"), lowercase.
 - pinned_comment: one friendly question that makes viewers reply, with 1 emoji.
 - instagram_caption: 2-4 short lines for Instagram Reels with a call to follow, no hashtags.
 - instagram_hashtags: 10-15 hashtags for Instagram (no spaces).
-- thumbnail_top: 1-3 bold words for the thumbnail. thumbnail_highlight: 1-3 words that complete it (shown in purple). Both must be filled.
+- thumbnail_top: 1-3 bold words naming the main subject (e.g. the creator's name). thumbnail_highlight: 1-3 words that complete the hook (shown in purple, e.g. "kaise bana?"). Both must be filled.
+
+- chapter_titles: if chapter segments are given below, one 2-5 word title per segment, in order (otherwise an empty list).
 
 Rules: NEVER invent facts, numbers, dates or claims that aren't in the script. No misleading clickbait. Creator names from the script are fine."""
-    return f"Script of the Short:\n{script}", system
+    prompt = f"Script of the video:\n{script}"
+    if segments:
+        prompt += "\n\nChapter segments (write one title each):\n" + "\n".join(
+            f"{i + 1}. {seg[:300]}" for i, seg in enumerate(segments))
+    return prompt, system
 
 
-def _from_gemini(gemini: Gemini, script: str, language: str) -> dict:
-    prompt, system = _prompt(script, language)
+def _from_gemini(gemini: Gemini, script: str, language: str, video_format: str = "short",
+                 segments: list[str] | None = None) -> dict:
+    prompt, system = _prompt(script, language, video_format, segments)
     return gemini.generate_json(prompt, _SCHEMA, system=system, temperature=0.8)
 
 
@@ -247,21 +284,55 @@ def _offline(script: str, language: str) -> dict:
     }
 
 
+# ---------- language enforcement ----------
+
+_DEVA = re.compile(r"[\u0900-\u097F]")
+
+
+def _romanize(text: str) -> str:
+    """Hindi words → Roman Hinglish (rule-based), keeping English words, emoji and punctuation."""
+    if not _DEVA.search(text or ""):
+        return text
+    text = text.replace("॥", ".").replace("।", ".")
+    return re.sub(r"[\u0900-\u097F]+(?:[-\u0900-\u097F]+)*", lambda m: rule_based(m.group(0)), text)
+
+
+def _enforce_language(data: dict, language: str) -> dict:
+    """Gemini sometimes ignores the requested script; Hinglish fields must not contain Devanagari."""
+    if language == "hindi":
+        return data
+    fields = ["titles", "pinned_comment", "instagram_caption", "thumbnail_top", "thumbnail_highlight", "chapter_titles"]
+    if language == "hinglish":
+        fields.append("description")
+    out = dict(data)
+    for f in fields:
+        v = out.get(f)
+        if isinstance(v, list):
+            out[f] = [_romanize(str(x)) for x in v]
+        elif isinstance(v, str):
+            out[f] = _romanize(v)
+    return out
+
+
 # ---------- build ----------
 
 def make_posting_kit(script: str, language: str = "hinglish", gemini: Gemini | None = None,
-                     used_ai_images: bool = False) -> PostingKit:
+                     used_ai_images: bool = False, video_format: str = "short",
+                     chapter_segments: list[tuple[float, str, str]] | None = None, duration: float = 0.0) -> PostingKit:
+    """``chapter_segments``: (start seconds, narration text, fallback title) per chapter, long videos only."""
     if language not in LANGUAGES:
         raise ValueError(f"language must be one of {list(LANGUAGES)}")
+    segments = chapter_segments or []
     data, source = None, "offline"
     if gemini:
         try:
-            data, source = _from_gemini(gemini, script, language), "gemini"
+            data, source = _from_gemini(gemini, script, language, video_format, [t for _, t, _ in segments]), "gemini"
         except ServiceError as e:
             log.warning("Gemini posting kit failed, using the offline version: %s", e)
     if data is None:
         data = _offline(script, language)
-    fallback = _offline(script, language)
+    data = _enforce_language(data, language)
+    fallback = _enforce_language(_offline(script, language), language)
     cfg = theme().get("posting", {})
 
     titles = [t for t in (clean_title(x, script) for x in data.get("titles", [])) if t]
@@ -271,7 +342,14 @@ def make_posting_kit(script: str, language: str = "hinglish", gemini: Gemini | N
         if (c := clean_title(t, script)) and c not in titles:
             titles.append(c)
 
-    hashtags = clean_hashtags(data.get("hashtags", []), cfg.get("hashtags", ["#Shorts"]), HASHTAGS_MAX)
+    required = [h for h in cfg.get("hashtags", ["#Shorts"]) if video_format == "short" or h.lower() != "#shorts"]
+    hashtags = clean_hashtags([h for h in data.get("hashtags", []) if video_format == "short" or
+                               str(h).lstrip("#").lower() != "shorts"], required, HASHTAGS_MAX)
+    names = [_one_line(t)[:60] for t in data.get("chapter_titles", []) or []]
+    chapters = []
+    for i, (start, _text, fallback_title) in enumerate(segments):
+        title = names[i] if i < len(names) and names[i] and not (_numbers(names[i]) - _numbers(script)) else fallback_title
+        chapters.append({"start": 0.0 if i == 0 else round(start, 1), "title": title or f"Part {i + 1}"})
     tags = clean_tags([*data.get("tags", []), *cfg.get("tags", [])] or fallback["tags"])
     ig_tags = clean_hashtags(data.get("instagram_hashtags", []), cfg.get("instagram_hashtags", []), IG_HASHTAGS_MAX)
     pinned = _one_line(data.get("pinned_comment") or fallback["pinned_comment"])[:500]
@@ -282,21 +360,23 @@ def make_posting_kit(script: str, language: str = "hinglish", gemini: Gemini | N
     if not top:
         top = _short_words(_EMOJI.sub("", titles[0]), 3) if titles else theme().get("channel_name", "VOIDRUSH")
         highlight = ""
-    if not highlight and len(top.split()) >= 2:  # the purple pill makes the thumbnail pop: always fill it
-        top, highlight = top.rsplit(" ", 1)
+    if not highlight and len(top.split()) >= 2 and len(top.split()[-1]) >= 4:
+        top, highlight = top.rsplit(" ", 1)  # the purple pill makes the thumbnail pop, but never for a filler word
 
     return PostingKit(
         language=language, titles=titles,
-        description=_finish_description(str(data.get("description") or fallback["description"]), hashtags),
+        description=_finish_description(str(data.get("description") or fallback["description"]), hashtags, chapters),
         hashtags=hashtags, tags=tags, pinned_comment=pinned, instagram_caption=caption,
         thumbnail_top=top, thumbnail_highlight=highlight, source=source,
-        checklist=checklist(language, used_ai_images),
+        checklist=checklist(language, used_ai_images, video_format, duration),
+        video_format=video_format, chapters=chapters,
     )
 
 
 def to_markdown(kit: PostingKit) -> str:
     """A copy-paste friendly text version (the web page in Phase 6 gets copy buttons)."""
     titles = "\n".join(f"{i}. {t}" for i, t in enumerate(kit.titles, 1))
+    srt = "\n\n## Subtitles\n`captions.srt`: upload it in YouTube Studio → Subtitles." if kit.video_format == "long" else ""
     checklist_md = "\n".join(f"- {c}" for c in kit.checklist)
     return f"""# Posting kit
 
@@ -324,7 +404,7 @@ def to_markdown(kit: PostingKit) -> str:
 ```
 
 ## Thumbnail
-`thumbnail.jpg` (1080×1920). Text: "{kit.thumbnail_top} {kit.thumbnail_highlight}".
+`thumbnail.jpg` ({"1280×720" if kit.video_format == "long" else "1080×1920"}). Text: "{kit.thumbnail_top} {kit.thumbnail_highlight}".{srt}
 
 ## YouTube Studio checklist
 {checklist_md}

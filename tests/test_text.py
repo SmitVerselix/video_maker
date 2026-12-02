@@ -37,3 +37,14 @@ def test_draw_text_with_stroke_paints_both_colours():
     colours = {c for _, c in canvas.getcolors(maxcolors=1_000_000)}
     assert (255, 255, 255, 255) in colours
     assert (139, 92, 246, 255) in colours
+
+
+def test_mixed_script_line_shapes_hindi_correctly():
+    # A line starting with English must still shape its Hindi (ि before the consonant, conjuncts)
+    from app.render.text import script_runs
+
+    assert shape_glyph_ids("Jimmy जिन्हें") == shape_glyph_ids("Jimmy ") + shape_glyph_ids("जिन्हें")
+    assert shape_glyph_ids("MrBeast कि")[-2] != shape_glyph_ids("क")[0]  # ि comes first
+    assert script_runs("Jimmy जिन्हें दुनिया, MrBeast!") == [
+        ("Latn", "Jimmy "), ("Deva", "जिन्हें दुनिया, "), ("Latn", "MrBeast!")]
+    assert script_runs("  ") == [("Latn", "  ")]

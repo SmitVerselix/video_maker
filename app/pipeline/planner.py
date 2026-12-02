@@ -82,7 +82,7 @@ For every scene choose ONE visual from:
 icon must be one of: {", ".join(icons)}
 
 Rules:
-- Vary visuals and graphic templates: never 3 scenes in a row of the same visual, and don't repeat a template back to back.
+- Vary visuals and graphic templates: never 3 scenes in a row of the same visual, don't repeat a template back to back, and use a mix of templates (no single template for more than a third of the graphics).
 - ALWAYS fill search_query, image_prompt and graphic (template + headline at least) for EVERY scene, even when the visual is not a graphic. They are fallbacks.
 - search_query and image_prompt: English. NEVER names of real people, YouTubers, brands or logos. Image prompts use anonymous silhouettes for people, no text, no logos.
 - Graphic text (headline, label, items, left, right) is shown on screen: write it in the same language and script as the scene narration. Names of creators are fine on screen.
@@ -159,23 +159,32 @@ def _upload_preview(path: Path) -> GeminiImage | None:
     return None
 
 
+BATCH = 25  # scenes per Gemini call (long videos have 100+ scenes)
+
+
 def _gemini_plan(gemini: Gemini, scenes: list[Scene], script: str, uploads: list[Path],
                  visuals: list[str]) -> list[ScenePlan]:
     icons = available_icons()
-    lines = [f"Full script:\n{script}\n", "Scenes (id | seconds | narration):"]
-    lines += [f"{s.id} | {s.duration:.1f}s | {s.text}" for s in scenes]
-    images: list[GeminiImage] = []
-    if uploads:
-        lines.append("\nUser uploads (index | file name | kind). Their preview images follow in the same order:")
-        for i, p in enumerate(uploads):
-            kind = "video" if p.suffix.lower() in VIDEO_EXTS else "image"
-            lines.append(f"{i} | {p.name} | {kind}")
-            if (img := _upload_preview(p)) is not None:
-                images.append(img)
-
-    data = gemini.generate_json("\n".join(lines), _schema(visuals, icons), system=_system(visuals, icons),
-                                images=images, temperature=0.8)
-    by_id = {item.get("id"): item for item in data.get("scenes", [])}
+    previews = [img for p in uploads if (img := _upload_preview(p)) is not None]
+    by_id: dict = {}
+    batches = [scenes[i:i + BATCH] for i in range(0, len(scenes), BATCH)]
+    for b, batch in enumerate(batches):
+        lines = [f"Full script:\n{script}\n"]
+        if len(batches) > 1:
+            lines.append(f"This is part {b + 1} of {len(batches)} of a long video: plan only these scenes, "
+                         "and keep the visual style varied and consistent with the rest.")
+        lines.append("Scenes (id | seconds | narration):")
+        lines += [f"{s.id} | {s.duration:.1f}s | {s.text}" for s in batch]
+        if uploads:
+            lines.append("\nUser uploads (index | file name | kind)" +
+                         (". Their preview images follow in the same order:" if b == 0 else ":"))
+            for i, p in enumerate(uploads):
+                kind = "video" if p.suffix.lower() in VIDEO_EXTS else "image"
+                lines.append(f"{i} | {p.name} | {kind}")
+        data = gemini.generate_json("\n".join(lines), _schema(visuals, icons), system=_system(visuals, icons),
+                                    images=previews if b == 0 else [], temperature=0.8)
+        valid = {s.id for s in batch}
+        by_id.update({item.get("id"): item for item in data.get("scenes", []) if item.get("id") in valid})
     fallback = {p.scene_id: p for p in offline_plan(scenes, [])}
     plans: list[ScenePlan] = []
     used_uploads: set[int] = set()
@@ -214,15 +223,45 @@ def _gemini_plan(gemini: Gemini, scenes: list[Scene], script: str, uploads: list
             graphic=graphic, upload=upload, source="gemini",
         ))
     _place_unused_uploads(plans, uploads, used_uploads)
+    _vary_templates(plans)
     return plans
+
+
+_SWAP = {"kinetic": "headline", "headline": "kinetic"}
+
+
+def _vary_templates(plans: list[ScenePlan]) -> None:
+    """Gemini sometimes falls into one template on long videos. When a graphic repeats the previous
+    graphic's template, alternate between the two templates that only need a headline."""
+    previous = None
+    for p in plans:
+        if p.visual != "graphic":
+            continue
+        t = p.graphic.template
+        if t == previous and t in _SWAP:
+            p.graphic.template = _SWAP[t]
+            if p.graphic.template == "headline" and len(p.graphic.headline.split()) > 5:
+                p.graphic.headline = " ".join(p.graphic.headline.split()[:4])
+        previous = p.graphic.template
 
 
 _DIGITS = re.compile(r"\d+(?:[.,]\d+)*")
 _DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
 
+# Numbers written as words also count ("छह creators" lets a title say "6 creators").
+_NUMBER_WORDS = {
+    "एक": "1", "दो": "2", "तीन": "3", "चार": "4", "पांच": "5", "पाँच": "5", "छह": "6", "छः": "6", "छे": "6",
+    "सात": "7", "आठ": "8", "नौ": "9", "दस": "10", "बीस": "20", "सौ": "100", "हज़ार": "1000", "हजार": "1000",
+    "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
+    "nine": "9", "ten": "10", "twenty": "20", "hundred": "100", "thousand": "1000",
+}
+
+
 def _numbers(text: str) -> set[str]:
-    return {n.replace(",", "") for n in _DIGITS.findall(text.translate(_DEVANAGARI_DIGITS))}
+    digits = {n.replace(",", "") for n in _DIGITS.findall(text.translate(_DEVANAGARI_DIGITS))}
+    words = {_NUMBER_WORDS[w] for w in re.findall(r"[\w\u0900-\u097F]+", text.lower()) if w in _NUMBER_WORDS}
+    return digits | words
 
 
 def invented_numbers(spec: GraphicSpec, script: str) -> set[str]:

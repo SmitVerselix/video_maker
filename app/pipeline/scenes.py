@@ -6,9 +6,13 @@ from dataclasses import asdict, dataclass
 
 from app.pipeline.align import CaptionWord
 
-MIN_SCENE = 1.8  # seconds; shorter scenes merge into a neighbour
-TARGET_SCENE = 4.0  # end a scene at a comma once it is this long
-MAX_SCENE = 5.5  # end a scene at any word once it is this long
+# (min, target, max) scene length in seconds. Shorter scenes merge into a neighbour; a scene ends at
+# a sentence end once it reaches min, at a comma once it reaches target, and at any word at max.
+PACING = {
+    "short": (1.8, 4.0, 5.5),  # fast cuts for Shorts
+    "long": (4.5, 7.0, 10.0),  # calmer for long-form videos: short sentences merge into one scene
+}
+MIN_SCENE, TARGET_SCENE, MAX_SCENE = PACING["short"]
 
 
 @dataclass
@@ -26,7 +30,8 @@ class Scene:
         return asdict(self)
 
 
-def split_scenes(words: list[CaptionWord], total_duration: float) -> list[Scene]:
+def split_scenes(words: list[CaptionWord], total_duration: float, pacing: str = "short") -> list[Scene]:
+    min_scene, target_scene, max_scene = PACING[pacing]
     if not words:
         return [Scene(0, 0.0, total_duration, "")]
     chunks: list[list[CaptionWord]] = []
@@ -34,11 +39,11 @@ def split_scenes(words: list[CaptionWord], total_duration: float) -> list[Scene]
     for w in words:
         cur.append(w)
         length = w.end - cur[0].start
-        if (w.sentence_end and length >= MIN_SCENE) or (w.break_after and length >= TARGET_SCENE) or length >= MAX_SCENE:
+        if (w.sentence_end and length >= min_scene) or (w.break_after and length >= target_scene) or length >= max_scene:
             chunks.append(cur)
             cur = []
     if cur:
-        if chunks and cur[-1].end - cur[0].start < MIN_SCENE:
+        if chunks and cur[-1].end - cur[0].start < min_scene:
             chunks[-1].extend(cur)
         else:
             chunks.append(cur)

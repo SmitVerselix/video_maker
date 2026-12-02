@@ -19,6 +19,7 @@ from app.config import OUTPUT_DIR, get_settings
 from app.media import media_duration
 from app.pipeline.align import CaptionWord, align, clean_script
 from app.pipeline.captions import CaptionRenderer, group_words
+from app.pipeline.subtitles import SubtitleRenderer, group_subtitles, write_srt
 from app.pipeline.planner import ScenePlan, allowed_visuals, plan_scenes
 from app.pipeline.posting import LANGUAGES, PostingKit, make_posting_kit, to_markdown
 from app.pipeline.scenes import split_scenes
@@ -37,6 +38,9 @@ log = logging.getLogger(__name__)
 StageFn = Callable[[str, float], None]  # (stage name, overall progress 0..1)
 
 SHORTS_MAX_SECONDS = 180
+UNVERIFIED_MAX_SECONDS = 15 * 60  # YouTube: longer uploads need a verified account
+FORMATS = ("short", "long")
+THUMBNAIL_SIZE = {"short": (1080, 1920), "long": (1280, 720)}
 CAPTION_SCRIPTS = ("devanagari", "roman")
 
 # Share of the overall progress bar each stage ends at.
@@ -75,6 +79,7 @@ class ShortResult:
     render_seconds: float
     warnings: list[str]
     posting: PostingKit | None = None
+    video_format: str = "short"
     thumbnail: Path | None = None
 
 
@@ -111,7 +116,10 @@ def make_short(
     resolver: VisualResolver | None = None,
     options: VideoOptions | None = None,
     post_language: str | None = None,
+    video_format: str = "short",
 ) -> ShortResult:
+    """Make a video. ``video_format``: "short" (1080×1920, word-highlight captions) or
+    "long" (1920×1080, bottom subtitles + captions.srt, chapters in the description)."""
     script = clean_script(script)
     if not script:
         raise ValueError("The script is empty.")
@@ -141,7 +149,10 @@ def make_short(
     warnings: list[str] = []
     seed = int(hashlib.sha1(script.encode()).hexdigest()[:6], 16)
     vcfg = theme()["video"]
-    size = tuple(vcfg["short_size"])
+    if video_format not in FORMATS:
+        raise ValueError(f"video_format must be one of {FORMATS}")
+    long_form = video_format == "long"
+    size = tuple(vcfg["long_size"] if long_form else vcfg["short_size"])
     fps = vcfg["fps"]
 
     def dump(name: str, data) -> None:
@@ -160,8 +171,12 @@ def make_short(
     intro_len = float(bcfg.get("intro_seconds", 1.0)) if options.intro else 0.0
     outro_len = float(bcfg.get("outro_seconds", 2.0)) if options.outro else 0.0
     total = intro_len + duration + outro_len
-    if total > SHORTS_MAX_SECONDS:
-        warnings.append(f"Video is {total:.0f}s; YouTube Shorts must be {SHORTS_MAX_SECONDS}s or less.")
+    if not long_form and total > SHORTS_MAX_SECONDS:
+        warnings.append(f"Video is {total:.0f}s; YouTube Shorts must be {SHORTS_MAX_SECONDS}s or less. "
+                        "Make it as a long video instead.")
+    if long_form and total > UNVERIFIED_MAX_SECONDS:
+        warnings.append(f"Video is {total / 60:.1f} minutes: uploading videos over 15 minutes needs a verified "
+                        "YouTube account.")
 
     # 2. Captions
     stage("captions", _P["captions"])
@@ -174,7 +189,7 @@ def make_short(
 
     # 3. Scenes + plan (always from the original script, so stock searches and prompts make sense)
     stage("planning", _P["planning"])
-    scenes = split_scenes(words, duration)
+    scenes = split_scenes(words, duration, pacing=video_format)
     if not gemini:
         warnings.append("No Gemini key: visuals were planned offline (add GEMINI_API_KEY for smarter visuals).")
     resolver = resolver or VisualResolver(size, seed=seed)
@@ -213,10 +228,13 @@ def make_short(
     def build_posting_kit() -> None:
         try:
             kit = make_posting_kit(script, post_language, gemini,
-                                   used_ai_images=any(a.source == "pollinations" for a in assets))
+                                   used_ai_images=any(a.source == "pollinations" for a in assets),
+                                   video_format=video_format, duration=total,
+                                   chapter_segments=chapter_segments(scenes, plans, intro_len) if long_form else None)
             photo = _thumbnail_photo(assets)
             png, jpg = make_thumbnail(folder, kit.thumbnail_top, kit.thumbnail_highlight,
-                                      Path(photo.path) if photo else None, grade=bool(photo and photo.source != "upload"))
+                                      Path(photo.path) if photo else None, grade=bool(photo and photo.source != "upload"),
+                                      size=THUMBNAIL_SIZE[video_format])
             dump("posting.json", kit.to_dict())
             (folder / "posting.md").write_text(to_markdown(kit), encoding="utf-8")
             kit_box.update(kit=kit, thumbnail=jpg)
@@ -228,7 +246,12 @@ def make_short(
     kit_thread.start()
 
     # 7. Render: intro → scenes + captions → outro, with watermark and progress bar
-    captions = CaptionRenderer(group_words(caption_words), size)
+    if long_form:  # classic bottom subtitles + an .srt file for YouTube
+        cues = group_subtitles(caption_words, size[0])
+        write_srt(folder / "captions.srt", cues, offset=intro_len)
+        captions = SubtitleRenderer(cues, size)
+    else:
+        captions = CaptionRenderer(group_words(caption_words), size)
     backdrop = MotionBackdrop(size)
     intro = IntroSting(size, backdrop, intro_len) if intro_len else None
     outro = OutroCTA(size, backdrop, outro_len) if outro_len else None
@@ -266,10 +289,11 @@ def make_short(
 
     credits = sorted({a.credit for a in assets if a.credit})
     result = ShortResult(folder, video, total, caption_words, assets, time.monotonic() - started, warnings,
-                         kit_box.get("kit"), kit_box.get("thumbnail"))
+                         kit_box.get("kit"), kit_box.get("thumbnail"), video_format)
     dump("meta.json", {
         "voice": voice, "caption_script": caption_script, "duration": round(total, 2),
         "options": asdict(options), "sound_effects": len(events), "post_language": post_language,
+        "format": video_format,
         "words": len(words), "scenes": len(scenes),
         "visual_sources": {src: sum(a.source == src for a in assets) for src in sorted({a.source for a in assets})},
         "gemini_model": gemini.model_in_use if gemini else None,
@@ -278,6 +302,34 @@ def make_short(
         "created": datetime.now().isoformat(timespec="seconds"),
     })
     return result
+
+
+def chapter_segments(scenes, plans: list[ScenePlan], intro_len: float,
+                     min_seconds: float = 30.0) -> list[tuple[float, str, str]]:
+    """YouTube chapters for long videos: (start in video seconds, narration, fallback title) per chapter.
+    Scenes are merged into chapters of at least ``min_seconds`` (YouTube needs ≥ 3 chapters of ≥ 10 s)."""
+    if not scenes:
+        return []
+    total = scenes[-1].end
+    target = max(min_seconds, total / 10)  # aim for about 5-10 chapters
+    groups: list[list[int]] = [[]]
+    for i, sc in enumerate(scenes):
+        groups[-1].append(i)
+        if scenes[groups[-1][-1]].end - scenes[groups[-1][0]].start >= target and i < len(scenes) - 1:
+            groups.append([])
+    if groups[-1] == [] or (len(groups) > 1 and scenes[groups[-1][-1]].end - scenes[groups[-1][0]].start < 10):
+        tail = groups.pop()
+        groups[-1].extend(tail)
+    if len(groups) < 3:
+        return []
+    by_id = {p.scene_id: p for p in plans}
+    out = []
+    for g in groups:
+        first = scenes[g[0]]
+        text = " ".join(scenes[i].text for i in g)
+        title = by_id[first.id].graphic.headline if first.id in by_id else ""
+        out.append((first.start + (intro_len if g[0] else 0.0), text, title))
+    return out
 
 
 def _thumbnail_photo(assets: list[SceneAsset]) -> SceneAsset | None:

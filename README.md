@@ -2,13 +2,13 @@
 
 Paste a Hindi voiceover script → get a finished YouTube Short (or long video) plus the title, description, hashtags, tags, pinned comment, thumbnail and Instagram caption to post it with. Runs locally, free services only. See [PLAN.md](PLAN.md) for the full design.
 
-**Status:** Phases 1–6 done. A script becomes a 1080×1920 Short: Hindi voiceover, scenes with free photos, animated motion graphics and your own media (planned by Gemini), word-by-word highlighted captions (Devanagari or Roman Hinglish), original background music and sound effects made in code, VOIDRUSH branding (intro, end card, watermark, progress bar), plus a posting kit: 3 titles, description, hashtags, tags, pinned comment, Instagram caption, thumbnail and a YouTube Studio checklist.
+**Status:** Phases 1–7 done. A script becomes a 1080×1920 Short or a 1920×1080 long video: Hindi voiceover, scenes with free photos, animated motion graphics and your own media (planned by Gemini), word-by-word highlighted captions (Devanagari or Roman Hinglish), original background music and sound effects made in code, VOIDRUSH branding (intro, end card, watermark, progress bar), plus a posting kit: 3 titles, description, hashtags, tags, pinned comment, Instagram caption, thumbnail and a YouTube Studio checklist.
 
 ## Make a Short
 
 Run `./run.sh` (Windows: `run.bat`). The app opens at http://127.0.0.1:8000:
 
-1. **Generate**: paste the script, pick voice, caption style (हिंदी / Hinglish) and title language, optionally add your own clips or images, then click **Generate video**. Progress updates live (about 2 minutes).
+1. **Generate**: choose **Short (9:16)** or **Long video (16:9)**, paste the script, pick voice, caption style (हिंदी / Hinglish) and title language, optionally add your own clips or images, then click **Generate video**. Progress updates live (a Short takes about 2 minutes; a long video about twice its own length).
 2. The **video page** opens with the player, **⬇ Video** / **⬇ Thumbnail** downloads, every posting field with a **Copy** button, and the YouTube Studio checklist. Tick **I've posted this on YouTube** when done.
 3. **Library**: every video with its thumbnail. Filter by *Not posted* / *Posted*, search titles, **Make again** or **Delete**.
 4. **Settings**: API keys and defaults (voice, caption style, title language).
@@ -18,6 +18,7 @@ Run `./run.sh` (Windows: `run.bat`). The app opens at http://127.0.0.1:8000:
 ```bash
 .venv/bin/python -m app.make --file samples/day01_mrbeast.txt
 .venv/bin/python -m app.make --file script.txt --captions roman --media my_clip.mp4 photo.jpg
+.venv/bin/python -m app.make --file samples/long_creators.txt --format long
 ```
 
 Videos made from the command line show up in the Library the next time the app starts.
@@ -27,6 +28,7 @@ Videos made from the command line show up in the Library the next time the app s
 | `--captions devanagari` / `roman` | Captions as written, or Roman Hinglish ("kaise bana?") |
 | `--media FILE ...` | Your own images/clips; each goes into the scene it fits best |
 | `--voice` | `hi-IN-MadhurNeural` (default) or `hi-IN-SwaraNeural` |
+| `--format short` / `long` | 1080×1920 Short, or 1920×1080 video with subtitles, `captions.srt` and chapters |
 | `--post-language hinglish` / `hindi` / `mixed` | Language of the title, description, comment, Instagram caption and thumbnail |
 | `--no-intro`, `--no-outro`, `--no-music`, `--no-sfx`, `--no-watermark`, `--no-progress` | Leave out that element for this video |
 

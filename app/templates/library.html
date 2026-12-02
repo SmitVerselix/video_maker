@@ -11,6 +11,9 @@
           color:var(--text); display:flex; flex-direction:column; transition:border-color .15s, transform .15s; }
   .item:hover { border-color:var(--purple); transform:translateY(-2px); }
   .cover { aspect-ratio:9/16; background:var(--field) center/cover no-repeat; position:relative; }
+  .item.long { grid-column:span 2; }
+  .item.long .cover { aspect-ratio:16/9; }
+  .cover .fmt { position:absolute; top:10px; right:10px; background:rgba(0,0,0,.7); padding:2px 8px; border-radius:6px; font-size:12px; }
   .cover .pill { position:absolute; top:10px; left:10px; }
   .cover .dur { position:absolute; bottom:10px; right:10px; background:rgba(0,0,0,.7); padding:2px 8px; border-radius:6px; font-size:12px; }
   .info { padding:12px; display:grid; gap:4px; }
@@ -54,8 +57,10 @@
       if (v.has_thumbnail) cover.style.backgroundImage = `url("/media/${encodeURIComponent(v.id)}/thumbnail.jpg")`;
       const status = v.status === "done" ? (v.posted ? ["posted", "Posted ✓"] : null) : [v.status, LABEL[v.status]];
       if (status) cover.append(el("span", { className: "pill " + status[0], textContent: status[1] }));
-      if (v.duration) cover.append(el("span", { className: "dur", textContent: `${Math.round(v.duration)}s` }));
-      return el("a", { className: "item", href: `/videos/${encodeURIComponent(v.id)}` }, cover,
+      const secs = Math.round(v.duration || 0);
+      if (secs) cover.append(el("span", { className: "dur", textContent: secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : `${secs}s` }));
+      if (v.format === "long") cover.append(el("span", { className: "fmt", textContent: "16:9" }));
+      return el("a", { className: "item" + (v.format === "long" ? " long" : ""), href: `/videos/${encodeURIComponent(v.id)}` }, cover,
         el("div", { className: "info" }, el("strong", { textContent: v.title || "Untitled" }),
           el("span", { textContent: new Date(v.created).toLocaleString() })));
     }));

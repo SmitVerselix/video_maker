@@ -140,8 +140,15 @@ class FramedPhoto:
             im = ImageOps.exif_transpose(im).convert("RGB")
         if grade:
             im = brand_grade(im)
-        fw = w - 2 * self.MARGIN
-        fh = min(round(fw * im.height / im.width), round(h * 0.52))
+        aspect = im.width / im.height
+        if h > w:  # portrait frame: full-width card in the upper half (captions sit below)
+            fw = w - 2 * self.MARGIN
+            fh = min(round(fw / aspect), round(h * 0.52))
+            cx, cy = w / 2, self.CENTER_Y * h / 1920
+        else:  # landscape frame (tall photo): full-height card, centred, a little above the subtitles
+            fh = round(h * 0.78)
+            fw = min(round(fh * aspect), w - 2 * self.MARGIN)
+            cx, cy = w / 2, h * 0.45
         self.fg_size = (fw, fh)
         # Source big enough to zoom into without upscaling artefacts
         self.src = ImageOps.fit(im, (round(fw * (1 + self.ZOOM)), round(fh * (1 + self.ZOOM))), Image.LANCZOS)
@@ -150,8 +157,8 @@ class FramedPhoto:
         small = ImageOps.fit(im, (w // 8, h // 8), Image.BILINEAR).filter(ImageFilter.GaussianBlur(6))
         bg = small.resize(size, Image.BILINEAR)
         bg = Image.blend(bg, Image.new("RGB", size, (0, 0, 0)), 0.55)
-        self.x = self.MARGIN
-        self.y = round(self.CENTER_Y - fh / 2)
+        self.x = round(cx - fw / 2)
+        self.y = round(cy - fh / 2)
         glow = Image.new("L", size, 0)
         ImageDraw.Draw(glow).rounded_rectangle((self.x - 6, self.y - 6, self.x + fw + 6, self.y + fh + 6),
                                                radius=self.RADIUS + 6, fill=200)
@@ -179,11 +186,13 @@ class FramedPhoto:
 
 def photo_source(path: Path, size: tuple[int, int], duration: float, seed: int = 0,
                  grade: bool = False) -> KenBurns | FramedPhoto:
-    """Tall photos fill the frame with a slow zoom. Wide ones are shown whole in a framed card.
+    """Photos close to the frame's shape fill it with a slow zoom; very different shapes (a wide photo in
+    a Short, a tall photo in a long video) are shown whole in a framed card instead of being cropped.
     ``grade`` applies the brand colour grade (for library photos, not the user's own media)."""
     with Image.open(path) as im:
         im = ImageOps.exif_transpose(im)
         aspect = im.width / im.height
     target = size[0] / size[1]
-    cls = FramedPhoto if aspect > target * 1.35 else KenBurns
+    mismatch = max(aspect / target, target / aspect)
+    cls = FramedPhoto if mismatch > 1.35 else KenBurns
     return cls(path, size, duration, seed, grade=grade)

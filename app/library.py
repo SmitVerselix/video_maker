@@ -42,6 +42,7 @@ class Video:
     duration: float = 0.0
     posted: bool = False
     posted_at: str = ""
+    format: str = "short"
 
     @property
     def folder(self) -> Path:
@@ -51,6 +52,7 @@ class Video:
         d = asdict(self)
         d["has_video"] = (self.folder / "video.mp4").exists()
         d["has_thumbnail"] = (self.folder / "thumbnail.jpg").exists()
+        d["has_srt"] = (self.folder / "captions.srt").exists()
         return d
 
 
@@ -65,9 +67,17 @@ CREATE TABLE IF NOT EXISTS videos (
     title TEXT NOT NULL DEFAULT '',
     duration REAL NOT NULL DEFAULT 0,
     posted INTEGER NOT NULL DEFAULT 0,
-    posted_at TEXT NOT NULL DEFAULT ''
+    posted_at TEXT NOT NULL DEFAULT '',
+    format TEXT NOT NULL DEFAULT 'short'
 );
 """
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns introduced after a library database was created."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(videos)")}
+    if "format" not in cols:
+        conn.execute("ALTER TABLE videos ADD COLUMN format TEXT NOT NULL DEFAULT 'short'")
 
 
 @contextmanager
@@ -79,6 +89,7 @@ def _db():
         conn.row_factory = sqlite3.Row
         try:
             conn.executescript(_SCHEMA)
+            _migrate(conn)
             yield conn
             conn.commit()
         finally:
@@ -100,10 +111,11 @@ def valid_id(video_id: str) -> bool:
     return bool(video_id) and all(c.isalnum() or c in "-_" for c in video_id) and len(video_id) <= 64
 
 
-def create(video_id: str, status: str = "queued") -> Video:
-    v = Video(id=video_id, created=datetime.now().isoformat(timespec="seconds"), status=status)
+def create(video_id: str, status: str = "queued", video_format: str = "short") -> Video:
+    v = Video(id=video_id, created=datetime.now().isoformat(timespec="seconds"), status=status, format=video_format)
     with _db() as db:
-        db.execute("INSERT INTO videos (id, created, status) VALUES (?, ?, ?)", (v.id, v.created, v.status))
+        db.execute("INSERT INTO videos (id, created, status, format) VALUES (?, ?, ?, ?)",
+                   (v.id, v.created, v.status, v.format))
     return v
 
 
@@ -128,7 +140,7 @@ def list_videos(posted: bool | None = None, query: str = "") -> list[Video]:
     return [_row(r) for r in rows]
 
 
-_FIELDS = {"status", "stage", "progress", "error", "title", "duration", "posted", "posted_at"}
+_FIELDS = {"status", "stage", "progress", "error", "title", "duration", "posted", "posted_at", "format"}
 
 
 def update(video_id: str, **fields) -> None:
@@ -174,9 +186,11 @@ def startup_sync() -> None:
         posting = _read_json(folder / "posting.json")
         title = (posting.get("titles") or [""])[0] if posting else ""
         with _db() as db:
-            db.execute("INSERT INTO videos (id, created, status, title, duration, progress) VALUES (?, ?, 'done', ?, ?, 1)",
+            db.execute("INSERT INTO videos (id, created, status, title, duration, progress, format) "
+                       "VALUES (?, ?, 'done', ?, ?, 1, ?)",
                        (folder.name, meta.get("created") or datetime.fromtimestamp(folder.stat().st_mtime)
-                        .isoformat(timespec="seconds"), title or _script_title(folder), float(meta.get("duration") or 0)))
+                        .isoformat(timespec="seconds"), title or _script_title(folder), float(meta.get("duration") or 0),
+                        meta.get("format", "short")))
 
 
 def _read_json(path: Path) -> dict:

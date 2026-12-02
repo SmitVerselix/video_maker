@@ -149,10 +149,11 @@ def to_roman(words: list[str], gemini: Gemini | None = None) -> list[str]:
     hindi = sorted({w for w in words if _DEVANAGARI.search(w)})
     mapping: dict[str, str] = {}
     if gemini and hindi:
-        try:
-            mapping = _gemini_map(gemini, hindi)
-        except ServiceError as e:
-            log.warning("Gemini transliteration failed, using rules: %s", e)
+        for i in range(0, len(hindi), MAP_BATCH):
+            try:
+                mapping.update(_gemini_map(gemini, hindi[i:i + MAP_BATCH]))
+            except ServiceError as e:  # that batch falls back to the rules, word by word
+                log.warning("Gemini transliteration failed, using rules: %s", e)
     out = []
     for w in words:
         if not _DEVANAGARI.search(w):
@@ -182,3 +183,6 @@ def _gemini_map(gemini: Gemini, hindi: list[str]) -> dict[str, str]:
     )
     data = gemini.generate_json(prompt, _SCHEMA, temperature=0.2)
     return {item["hindi"]: item["roman"] for item in data.get("words", []) if item.get("hindi")}
+
+
+MAP_BATCH = 200  # words per Gemini call (long scripts have many unique words)

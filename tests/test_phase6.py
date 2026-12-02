@@ -126,7 +126,7 @@ def test_create_video_saves_request_and_safe_uploads(client, isolated):
 
 @pytest.mark.parametrize("data,files,needle", [
     ({"script": "   "}, None, "Paste a script"),
-    ({"script": "x" * 7000}, None, "too long"),
+    ({"script": "x" * 31000}, None, "too long"),
     ({"script": "ok", "post_language": "french"}, None, "language"),
     ({"script": "ok"}, [("media", ("virus.exe", b"MZ", "application/octet-stream"))], "only images"),
 ])

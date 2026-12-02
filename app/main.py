@@ -24,10 +24,11 @@ from app.pipeline.tts import VOICES
 
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
-MAX_SCRIPT_CHARS = 6000
+MAX_SCRIPT_CHARS = 30000  # ~20 minutes of narration (long videos)
 MAX_UPLOADS = 10
 MAX_UPLOAD_BYTES = 300 * 1024 * 1024  # per file
-MEDIA_FILES = {"video.mp4": "video/mp4", "thumbnail.jpg": "image/jpeg", "thumbnail.png": "image/png"}
+MEDIA_FILES = {"video.mp4": "video/mp4", "thumbnail.jpg": "image/jpeg", "thumbnail.png": "image/png",
+               "captions.srt": "application/x-subrip"}
 OPTION_KEYS = ("intro", "outro", "music", "sfx", "watermark", "progress_bar")
 
 
@@ -125,7 +126,8 @@ def _video_details(v: library.Video) -> dict:
         d["posting"] = _read_json(v.folder / "posting.json")
         d["warnings"] = meta.get("warnings", [])
         d["meta"] = {k: meta.get(k) for k in ("duration", "scenes", "words", "voice", "caption_script",
-                                               "post_language", "visual_sources", "render_seconds", "gemini_model")}
+                                               "post_language", "visual_sources", "render_seconds", "gemini_model",
+                                               "format")}
     try:
         d["script"] = (v.folder / "script.txt").read_text(encoding="utf-8").strip()
     except OSError:
@@ -156,6 +158,7 @@ async def create_video(
     caption_script: str = Form("devanagari"),
     post_language: str = Form("hinglish"),
     options: str = Form("{}"),
+    video_format: str = Form("short"),
     media: list[UploadFile] = File(default_factory=list),
 ):
     script = script.strip()
@@ -169,6 +172,8 @@ async def create_video(
         return JSONResponse({"error": "Unknown caption style."}, status_code=400)
     if post_language not in LANGUAGES:
         return JSONResponse({"error": "Unknown posting language."}, status_code=400)
+    if video_format not in ("short", "long"):
+        return JSONResponse({"error": "Unknown format."}, status_code=400)
     try:
         opts = {k: bool(v) for k, v in json.loads(options or "{}").items() if k in OPTION_KEYS}
     except (json.JSONDecodeError, AttributeError):
@@ -201,8 +206,8 @@ async def create_video(
         return JSONResponse({"error": str(e)}, status_code=400)
 
     jobs.JobRequest(script=script, voice=voice or None, caption_script=caption_script, post_language=post_language,
-                    options=opts, uploads=saved).save(folder)
-    library.create(video_id)
+                    options=opts, uploads=saved, video_format=video_format).save(folder)
+    library.create(video_id, video_format=video_format)
     jobs.submit(video_id)
     return {"id": video_id, "url": f"/videos/{video_id}"}
 

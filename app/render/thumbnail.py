@@ -2,7 +2,7 @@
 
 Shorts: 1080×1920 (9:16), uploadable in YouTube Studio on a computer. The text and
 logo stay inside the central 4:5 area, because YouTube shows vertical thumbnails
-cropped to 4:5 on the home and subscription feeds.
+cropped to 4:5 on the home and subscription feeds. Long videos: 1280×720 (16:9).
 """
 
 from __future__ import annotations
@@ -89,16 +89,23 @@ def make_thumbnail(
 ) -> tuple[Path, Path]:
     """Write thumbnail.png and thumbnail.jpg into ``out_dir``; returns (png, jpg)."""
     w, h = size
+    landscape = w > h
     img = _background(size, photo, grade)
 
-    logo = wordmark(round(h * 0.045))
-    img.paste(logo, ((w - logo.width) // 2, round(h * 0.2)), logo)
+    if landscape:  # 16:9 (1280×720): text is sized from the height
+        logo = wordmark(round(h * 0.075))
+        img.paste(logo, ((w - logo.width) // 2, round(h * 0.07)), logo)
+        start, smallest, max_lines, center = round(h * 0.2), round(h * 0.1), 2, 0.55
+    else:  # 9:16: keep everything inside the central 4:5 area the feeds show
+        logo = wordmark(round(h * 0.045))
+        img.paste(logo, ((w - logo.width) // 2, round(h * 0.2)), logo)
+        start, smallest, max_lines, center = round(w * 0.17), round(w * 0.08), 3, 0.5
 
-    lines, text_size = fit_lines(top or " ", round(w * 0.17), round(w * 0.08), 3, max_w=round(w * 0.88), font=FONT)
-    block = _text_block(lines, text_size, color("text"), stroke=max(8, text_size // 14))
+    lines, text_size = fit_lines(top or " ", start, smallest, max_lines, max_w=round(w * 0.88), font=FONT)
+    block = _text_block(lines, text_size, color("text"), stroke=max(6, text_size // 14))
     pill = _pill(highlight, round(text_size * 0.75)) if highlight.strip() else None
     total_h = block.height + (pill.height - 40 if pill else 0)
-    y = round(h * 0.5 - total_h / 2)
+    y = round(h * center - total_h / 2)
     img.paste(block, ((w - block.width) // 2, y), block)
     if pill:
         img.paste(pill, ((w - pill.width) // 2, y + block.height - 50), pill)

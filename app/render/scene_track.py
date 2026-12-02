@@ -1,4 +1,4 @@
-"""The visual track: plays each scene's clip / image / graphic in turn."""
+"""The visual track: plays each scene's clip / image / graphic in turn, in portrait or landscape."""
 
 from __future__ import annotations
 
@@ -10,20 +10,52 @@ from app.brand import theme
 from app.pipeline.scenes import Scene
 from app.pipeline.visuals import SceneAsset
 from app.render.background import MotionBackdrop
-from app.render.graphics import make_card
+from app.render.graphics import Card, make_card
 from app.render.media_frames import ClipReader, photo_source
+
+CARD_DESIGN = (1080, 1920)  # graphic cards are designed for this canvas
+CARD_SHIFT = 190  # landscape: design rows 190..1270 fill the 1080-px frame, so card content (design y ≈ 200–1000)
+                  # ends around y 700-800 and stays clear of the subtitles at the bottom
 
 
 def _shade_mask(size: tuple[int, int]) -> Image.Image:
-    """How much to darken each row: a little overall, more behind the captions (readability)."""
+    """How much to darken each row: a little overall, more behind the captions/subtitles (readability)."""
     w, h = size
-    center = theme()["captions"]["center_y"] * h / 1920
+    if h > w:
+        center = theme()["captions"]["center_y"] * h / 1920
+        spread, base, extra = h * 0.22, 0.18, 0.32
+    else:  # subtitles sit at the bottom of a landscape frame
+        center = h - theme().get("subtitles", {}).get("bottom_margin", 70) - 50
+        spread, base, extra = h * 0.25, 0.12, 0.30
     col = Image.new("L", (1, h))
     for y in range(h):
-        d = abs(y - center) / (h * 0.22)
-        band = max(0.0, 1 - d * d)  # smooth bump around the caption line
-        col.putpixel((0, y), round(255 * (0.18 + 0.32 * band)))
+        d = abs(y - center) / spread
+        band = max(0.0, 1 - d * d)  # smooth bump around the text line
+        col.putpixel((0, y), round(255 * (base + extra * band)))
     return col.resize(size)
+
+
+class LandscapeCard:
+    """Shows a portrait-designed graphic card in the centre of a 16:9 frame, over a landscape backdrop."""
+
+    def __init__(self, card: Card, size: tuple[int, int], backdrop: MotionBackdrop):
+        self.card, self.size, self.backdrop = card, size, backdrop
+        self.canvas = Image.new("RGB", CARD_DESIGN)
+        self.x = (size[0] - CARD_DESIGN[0]) // 2
+
+    def events(self):
+        return self.card.events()
+
+    def frame(self, t: float) -> Image.Image:
+        w, h = self.size
+        frame = self.backdrop.frame(t + 3.0)
+        self.canvas.paste(frame.crop((self.x, 0, self.x + CARD_DESIGN[0], h)), (0, CARD_SHIFT))
+        self.card.draw(self.canvas, t)
+        frame.paste(self.canvas.crop((0, CARD_SHIFT, CARD_DESIGN[0], CARD_SHIFT + h)), (self.x, 0))
+        return frame
+
+    def close(self) -> None:
+        pass
 
 
 class SceneTrack:
@@ -32,7 +64,9 @@ class SceneTrack:
         self.assets = {a.scene_id: a for a in assets}
         self.size = size
         self.fps = fps
+        self.landscape = size[0] > size[1]
         self.backdrop = MotionBackdrop(size)
+        self.card_backdrop = MotionBackdrop(CARD_DESIGN) if self.landscape else self.backdrop
         self.shade = _shade_mask(size)
         self.black = Image.new("RGB", size, (0, 0, 0))
         self._index = -1
@@ -41,7 +75,12 @@ class SceneTrack:
 
     def _card(self, scene: Scene):
         if scene.id not in self._cards:
-            self._cards[scene.id] = make_card(self.assets[scene.id].graphic, self.size, self.backdrop, scene.duration)
+            graphic = self.assets[scene.id].graphic
+            if self.landscape:
+                card = make_card(graphic, CARD_DESIGN, self.card_backdrop, scene.duration)
+                self._cards[scene.id] = LandscapeCard(card, self.size, self.backdrop)
+            else:
+                self._cards[scene.id] = make_card(graphic, self.size, self.backdrop, scene.duration)
         return self._cards[scene.id]
 
     def graphic_events(self) -> list[tuple[float, str]]:

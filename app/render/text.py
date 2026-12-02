@@ -47,13 +47,48 @@ class TextImage:
     left: int  # x offset of the pen origin inside ``mask`` (ink may overhang left)
 
 
+def _is_devanagari(ch: str) -> bool:
+    cp = ord(ch)
+    return 0x0900 <= cp <= 0x097F or 0xA8E0 <= cp <= 0xA8FF or 0x1CD0 <= cp <= 0x1CFF
+
+
+def script_runs(text: str) -> list[tuple[str, str]]:
+    """Split a line into (script, text) runs: "Deva" for Hindi, "Latn" for everything else.
+
+    HarfBuzz must shape each script separately. Shaping "Jimmy जिन्हें" as one buffer makes it
+    guess Latin from the first letter and leaves the Hindi unshaped (ि in the wrong place,
+    visible halants). Spaces, punctuation and joiners stay with the run they follow.
+    """
+    runs: list[list[str]] = []
+    for ch in text:
+        if _is_devanagari(ch):
+            script = "Deva"
+        elif ch.isalpha() or ch.isdigit():
+            script = "Latn"
+        else:  # space, punctuation, ZWJ/ZWNJ, emoji: neutral, joins the current run
+            script = runs[-1][0] if runs else None
+        if runs and (script is None or runs[-1][0] in (script, None)):
+            if runs[-1][0] is None:
+                runs[-1][0] = script
+            runs[-1][1] += ch
+        else:
+            runs.append([script, ch])
+    return [(s or "Latn", t) for s, t in runs]
+
+
 def _shape(font: _Font, text: str, size: int):
     font.hb_font.scale = (size * 64, size * 64)  # 26.6 fixed point, matches FreeType
-    buf = hb.Buffer()
-    buf.add_str(text)
-    buf.guess_segment_properties()
-    hb.shape(font.hb_font, buf, {"kern": True, "liga": True})
-    return buf.glyph_infos, buf.glyph_positions
+    infos, positions = [], []
+    for script, run in script_runs(text):
+        buf = hb.Buffer()
+        buf.add_str(run)
+        buf.direction = "ltr"
+        buf.script = script
+        buf.language = "hi" if script == "Deva" else "en"
+        hb.shape(font.hb_font, buf, {"kern": True, "liga": True})
+        infos += buf.glyph_infos
+        positions += buf.glyph_positions
+    return infos, positions
 
 
 def render_line(text: str, size: int, font_path: str | Path = DEFAULT_FONT) -> TextImage:

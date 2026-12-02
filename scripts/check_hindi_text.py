@@ -19,6 +19,7 @@ SAMPLES = [
     "क्षत्रिय त्रिशूल श्रीमान स्क्रिप्ट",
     "कि की कु कृ र्म प्र द्ध ह्म ज्ञान",
     "सवाल ये है, क्या कोई record तोड़ पाएगा?",
+    "Jimmy Donaldson जिन्हें दुनिया, MrBeast कि",  # Hindi after English (needs per-script shaping)
 ]
 
 

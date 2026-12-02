@@ -64,7 +64,8 @@ class Watermark:
     def __init__(self, size: tuple[int, int]):
         cfg = _brand()
         self.img = faded(wordmark(cfg.get("watermark_height", 44), glow=False), cfg.get("watermark_opacity", 0.75))
-        self.pos = (cfg.get("watermark_x", 48), cfg.get("watermark_y", 96))
+        landscape = size[0] > size[1]
+        self.pos = (cfg.get("watermark_x", 48), 44 if landscape else cfg.get("watermark_y", 96))
 
     def draw(self, frame: Image.Image) -> None:
         frame.paste(self.img, self.pos, self.img)
@@ -141,10 +142,12 @@ class OutroCTA:
 
     def frame(self, t: float) -> Image.Image:
         frame = self.backdrop.frame(t + 10.0)
-        cx = self.size[0] / 2
+        cx, h = self.size[0] / 2, self.size[1]
+        landscape = self.size[0] > h
+        logo_y, button_y, sub_y = (0.30, 0.52, 0.68) if landscape else (0.333, 0.469, 0.5625)
         p = ease_out(t / 0.3)
-        paste_center(frame, self.logo, cx, 640 + 40 * (1 - p), alpha=p)
+        paste_center(frame, self.logo, cx, h * logo_y + 40 * (1 - p), alpha=p)
         tap = 1.0 - 0.08 * max(0.0, 1 - abs(t - 1.1) / 0.12)  # a quick "press" at 1.1 s
-        paste_center(frame, self.button, cx, 900, scale=max(0.01, ease_back((t - 0.25) / 0.35)) * tap)
-        paste_center(frame, self.subtitle, cx, 1080, alpha=ease_out((t - 0.5) / 0.3))
+        paste_center(frame, self.button, cx, h * button_y, scale=max(0.01, ease_back((t - 0.25) / 0.35)) * tap)
+        paste_center(frame, self.subtitle, cx, h * sub_y, alpha=ease_out((t - 0.5) / 0.3))
         return frame

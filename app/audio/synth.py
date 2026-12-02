@@ -145,7 +145,7 @@ def make_music(duration: float, seed: int) -> np.ndarray:
     beat = 60.0 / spec.bpm
     bar = 4 * beat
     n_bars = math.ceil(duration / bar) + 1
-    track = np.zeros((int(duration * SR) + SR, 2))
+    track = np.zeros((int(duration * SR) + SR, 2), dtype=np.float32)  # float32: 10 min ≈ 230 MB
 
     chords = [(spec.key + d, _MINOR_DEGREES[d]) for d in spec.progression]
     pads = {c: _pad(c[0], c[1], bar * 1.3) for c in set(chords)}
@@ -185,6 +185,7 @@ def make_music(duration: float, seed: int) -> np.ndarray:
 
     track = track[: int(duration * SR)]
     fade = min(len(track), int(0.6 * SR))  # short: the outro card should keep its energy
-    track[-fade:] *= np.linspace(1, 0, fade)[:, None]
-    peak = np.max(np.abs(track)) or 1.0
-    return (track / peak).astype(np.float32)
+    track[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
+    peak = max((float(np.max(np.abs(track[a:a + 10 * SR]))) for a in range(0, len(track), 10 * SR)), default=0.0) or 1.0
+    track *= np.float32(1.0 / peak)
+    return track

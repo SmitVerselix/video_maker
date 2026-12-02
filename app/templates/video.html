@@ -14,6 +14,11 @@
   .layout { display:grid; grid-template-columns:minmax(280px, 380px) 1fr; gap:20px; align-items:start; }
   @media (max-width: 880px) { .layout { grid-template-columns:1fr; } }
   video { width:100%; aspect-ratio:9/16; background:#000; border-radius:14px; display:block; }
+  .layout.long { grid-template-columns:1fr; }
+  .layout.long video { aspect-ratio:16/9; }
+  .layout.long .left { display:grid; grid-template-columns:minmax(0, 2fr) minmax(220px, 1fr); gap:16px; align-items:start; }
+  @media (max-width: 880px) { .layout.long .left { grid-template-columns:1fr; } }
+  .downloads.three { grid-template-columns:1fr 1fr 1fr; }
   .downloads { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
   .downloads .btn { text-align:center; font-size:14px; padding:10px; }
   .field { border-top:1px solid var(--line); padding:14px 0; }
@@ -105,18 +110,24 @@
 
   function renderDone() {
     const p = state.posting;
-    const left = el("div", {},
+    const long = state.format === "long";
+    const downloads = el("div", { className: "downloads" + (state.has_srt ? " three" : "") },
+      el("a", { className: "btn", href: `/media/${VIDEO_ID}/video.mp4?download=true`, textContent: "⬇ Video" }),
+      el("a", { className: "btn secondary", href: `/media/${VIDEO_ID}/thumbnail.jpg?download=true`, textContent: "⬇ Thumbnail" }),
+      state.has_srt ? el("a", { className: "btn secondary", href: `/media/${VIDEO_ID}/captions.srt?download=true`, textContent: "⬇ Subtitles" }) : null);
+    const player = el("div", {},
       el("video", { src: `/media/${VIDEO_ID}/video.mp4`, controls: true, playsInline: true, preload: "metadata", poster: `/media/${VIDEO_ID}/thumbnail.jpg` }),
-      el("div", { className: "downloads" },
-        el("a", { className: "btn", href: `/media/${VIDEO_ID}/video.mp4?download=true`, textContent: "⬇ Video" }),
-        el("a", { className: "btn secondary", href: `/media/${VIDEO_ID}/thumbnail.jpg?download=true`, textContent: "⬇ Thumbnail" })));
+      downloads);
+    const left = el("div", { className: "left" }, player);
+    const side = long ? el("div", {}) : left;
     const posted = el("input", { type: "checkbox", checked: state.posted });
     posted.onchange = async () => {
       try { state = { ...state, ...(await api(`/api/videos/${VIDEO_ID}/posted`, { json: { posted: posted.checked }, method: "POST" })) }; renderHeader(); }
       catch (e) { alert(e.message); posted.checked = !posted.checked; }
     };
-    left.append(el("label", { className: "posted-toggle" }, posted, "I've posted this on YouTube"));
-    if (state.has_thumbnail) left.append(el("img", { className: "thumb", src: `/media/${VIDEO_ID}/thumbnail.jpg`, alt: "Thumbnail" }));
+    side.append(el("label", { className: "posted-toggle" }, posted, "I've posted this on YouTube"));
+    if (state.has_thumbnail) side.append(el("img", { className: "thumb", src: `/media/${VIDEO_ID}/thumbnail.jpg`, alt: "Thumbnail" }));
+    if (long) left.append(side);
 
     const right = el("div", {});
     if (state.warnings && state.warnings.length) {
@@ -127,7 +138,8 @@
       const kit = el("div", { className: "card" });
       kit.append(field("Title", "pick one · max 100 characters",
         el("ul", { className: "titles" }, ...p.titles.map((t) => el("li", {}, el("span", { textContent: t }), copyButton(t))))));
-      kit.append(field("Description", "hashtags included at the end", el("pre", { textContent: p.description }), p.description));
+      kit.append(field("Description", p.chapters && p.chapters.length ? "chapters + hashtags included" : "hashtags included at the end",
+        el("pre", { textContent: p.description }), p.description));
       kit.append(field("Tags", `YouTube Studio → Show more → Tags · ${p.tags_text.length}/500`, el("pre", { textContent: p.tags_text }), p.tags_text));
       kit.append(field("Pinned comment", "post from the channel, then pin it", el("pre", { textContent: p.pinned_comment }), p.pinned_comment));
       kit.append(field("Instagram Reels caption", null, el("pre", { textContent: p.instagram_caption }), p.instagram_caption));
@@ -142,7 +154,7 @@
       right.append(el("details", { className: "card script" }, el("summary", { textContent: "Script" }),
         el("pre", { style: "margin-top:10px", textContent: state.script })));
     }
-    return el("div", { className: "layout" }, left, right);
+    return el("div", { className: "layout" + (long ? " long" : "") }, left, right);
   }
 
   function renderFailed() {
@@ -156,7 +168,9 @@
     const label = { queued: "Waiting", running: "Making", done: state.posted ? "Posted" : "Ready", failed: "Failed" }[state.status];
     pill.textContent = label; pill.className = "pill " + (state.status === "done" && state.posted ? "posted" : state.status);
     document.getElementById("title").textContent = state.title || "New video";
-    const d = state.duration ? `${Math.round(state.duration)} s · ` : "";
+    const secs = Math.round(state.duration || 0);
+    const d = (secs ? (secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} · ` : `${secs} s · `) : "")
+      + (state.format === "long" ? "Long video 16:9 · " : "Short 9:16 · ");
     document.getElementById("sub").textContent = `${d}${new Date(state.created).toLocaleString()}`;
   }
 
