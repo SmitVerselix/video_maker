@@ -21,7 +21,14 @@ def main() -> int:
     ap.add_argument("--file", type=Path, help="read the voiceover text from this file")
     ap.add_argument("--voice", choices=list(VOICES), help="Edge TTS voice (default from .env)")
     ap.add_argument("--out", type=Path, help="output folder (default output/videos/<timestamp>)")
+    ap.add_argument("--captions", choices=["devanagari", "roman"], default="devanagari",
+                    help="caption script: as written (devanagari) or Roman Hinglish")
+    ap.add_argument("--media", type=Path, nargs="*", default=[],
+                    help="your own images/clips; each is placed in the scene it fits best")
     args = ap.parse_args()
+    for m in args.media:
+        if not m.is_file():
+            ap.error(f"media file not found: {m}")
 
     if args.file:
         text = args.file.read_text(encoding="utf-8")
@@ -38,9 +45,14 @@ def main() -> int:
             last["stage"] = name
         print(f"\r  {name:<9} {p * 100:5.1f}%", end="", flush=True)
 
-    result = make_short(text, voice=args.voice, out_dir=args.out, on_stage=on_stage)
+    result = make_short(text, voice=args.voice, out_dir=args.out, on_stage=on_stage,
+                        caption_script=args.captions, uploads=args.media)
+    sources: dict[str, int] = {}
+    for a in result.assets:
+        sources[a.source] = sources.get(a.source, 0) + 1
     print(f"\n\nVideo:    {result.video}")
-    print(f"Length:   {result.duration:.1f}s · {len(result.words)} words")
+    print(f"Length:   {result.duration:.1f}s · {len(result.words)} words · {len(result.assets)} scenes")
+    print("Visuals:  " + ", ".join(f"{n} {s}" for s, n in sorted(sources.items())))
     print(f"Took:     {result.render_seconds:.0f}s")
     for w in result.warnings:
         print(f"WARNING:  {w}")

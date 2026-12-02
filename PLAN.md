@@ -138,8 +138,8 @@ video_maker/
 **Library**
 - Every video made: thumbnail, title, date, format, Posted ✓/✗ toggle, open, delete
 
-**Settings**
-- API keys, default voice, default languages, theme colours, channel name, intro on/off default
+**Settings** ✅ (built early, during Phase 3)
+- API keys (paste/replace/remove, masked, "Test keys" button), default voice, default languages, theme colours, channel name, intro on/off default
 
 ---
 
@@ -187,7 +187,7 @@ Measured in Phase 2 (Intel i5-10400, no GPU): a 58 sec Short (voice + captions +
 |---|---|---|
 | 1 ✅ | **Foundation + risk checks** — repo skeleton, setup/run scripts, `.env` handling. Spike: render Devanagari captions correctly (conjuncts like क्ष, त्र, matras). Spike: Edge TTS Hindi word timestamps | A test frame shows correct Hindi text, and the TTS returns word timings, on Mac and Windows |
 | 2 ✅ | **Core Short** — script → Edge TTS → word-highlight captions → plain branded background → 1080×1920 MP4 | A 60–90 sec Short with synced captions plays correctly |
-| 3 | **Visuals** — Roman Hinglish caption option (Gemini transliteration), Gemini scene planner, Pexels/Pixabay fetch, Pollinations images, graphic cards, upload auto-placement, Ken Burns motion, fallbacks when a source fails | Every scene gets a relevant visual automatically |
+| 3 🔶 | **Visuals** (built; live test with your API keys pending) — Roman Hinglish caption option (Gemini transliteration), Gemini scene planner, Pexels/Pixabay fetch, Pollinations images, graphic cards, upload auto-placement, Ken Burns motion, fallbacks when a source fails | Every scene gets a relevant visual automatically |
 | 4 | **Audio + branding** — synth music bed, SFX on cuts, ducking, text logo, intro sting, outro CTA, progress bar | Finished-looking Short in VOIDRUSH style |
 | 5 | **Posting kit** — Gemini metadata (per-video language), thumbnail generator, Instagram caption | All copy fields + thumbnail produced |
 | 6 | **Web app + library** — Generate page with progress, video page with copy buttons, library with Posted toggle, settings | Full flow in the browser: paste → download → copy |
@@ -206,6 +206,8 @@ Measured in Phase 2 (Intel i5-10400, no GPU): a 58 sec Short (voice + captions +
 | Gemini free-tier limits or outages | Low usage (~2 calls per video). Retries. Template-based fallback for metadata |
 | Gemini free tier may use your prompts to improve Google products | Only scripts and metadata are sent, nothing private |
 | Pollinations slow or down | Falls back to stock footage or graphic cards automatically |
+| Pollinations free tier: **1 image per ~45 s per IP** without a key (found in Phase 3) | Requests are queued and spaced; max 2 AI images per video without a key (`AI_IMAGES_PER_VIDEO`); optional `POLLINATIONS_API_KEY` removes the wait |
+| AI images resembling real people (script names creators) | AI prompts never contain names: Gemini is instructed to use anonymous silhouettes; the offline plan uses generic prompts only |
 | Stock clips don't match the scene | Several keywords per scene. Falls back to a graphic card |
 | Slow renders on a laptop without a GPU | Render at 30 fps, FFmpeg `veryfast` preset, cache downloaded media |
 | YouTube monetization (repetitive or low-effort AI content policy) | Original scripts, varied visuals, real storytelling; AI disclosure guidance in the checklist |

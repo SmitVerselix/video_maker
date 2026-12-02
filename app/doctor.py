@@ -64,8 +64,42 @@ def _env_file() -> Check:
 
 def _api_keys() -> list[Check]:
     s = get_settings()
-    keys = {"Gemini API key": s.gemini_api_key, "Pexels API key": s.pexels_api_key, "Pixabay API key": s.pixabay_api_key}
-    return [Check(n, bool(v), "set" if v else "not set (needed from Phase 3)", required=False) for n, v in keys.items()]
+    keys = {
+        "Gemini API key": (s.gemini_api_key, "not set: visuals planned offline, Hinglish by rules"),
+        "Pexels API key": (s.pexels_api_key, "not set: no Pexels stock footage"),
+        "Pixabay API key": (s.pixabay_api_key, "not set: no Pixabay stock footage"),
+        "Pollinations API key": (s.pollinations_api_key, "optional: without it, 1 AI image per ~45 s"),
+    }
+    return [Check(n, bool(v), "set" if v else why, required=False) for n, (v, why) in keys.items()]
+
+
+def online_service_checks() -> list[Check]:
+    """Live checks for the keys that are set (never prints the keys)."""
+    s = get_settings()
+    out: list[Check] = []
+    if s.gemini_api_key:
+        try:
+            from app.services.gemini import Gemini
+
+            g = Gemini.from_settings()
+            model = g.resolve_model()
+            reply = g.generate_json("Reply with ok=true.", {"type": "OBJECT", "properties": {"ok": {"type": "BOOLEAN"}},
+                                                          "required": ["ok"]}, temperature=0)
+            out.append(Check("Gemini (online)", reply.get("ok") is True, f"model {model}", required=False))
+        except Exception as e:  # noqa: BLE001
+            out.append(Check("Gemini (online)", False, str(e)[:200], required=False))
+    for name, key in (("Pexels", s.pexels_api_key), ("Pixabay", s.pixabay_api_key)):
+        if not key:
+            continue
+        try:
+            from app.services.stock import Pexels, Pixabay
+
+            provider = Pexels(key) if name == "Pexels" else Pixabay(key)
+            clips = provider.search("city night", portrait=True, per_page=5)
+            out.append(Check(f"{name} (online)", bool(clips), f"{len(clips)} clips for 'city night'", required=False))
+        except Exception as e:  # noqa: BLE001
+            out.append(Check(f"{name} (online)", False, str(e)[:200], required=False))
+    return out
 
 
 def _edge_tts() -> Check:
@@ -83,6 +117,7 @@ def run_checks(online: bool = False) -> list[Check]:
     checks = [_python(), _ffmpeg(), _fonts(), _hindi_shaping(), _env_file(), *_api_keys()]
     if online:
         checks.append(_edge_tts())
+        checks.extend(online_service_checks())
     return checks
 
 

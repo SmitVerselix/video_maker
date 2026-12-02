@@ -1,0 +1,97 @@
+"""Frame sources for scenes: streamed video clips and slowly zooming still images."""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+from app.config import DATA_DIR
+from app.media import ffmpeg_exe, media_duration
+
+
+def video_thumbnail(path: Path, at: float = 1.0) -> Path:
+    """Grab one frame of a video as a JPEG (cached)."""
+    key = hashlib.sha1(f"{path.resolve()}|{path.stat().st_mtime}|{at}".encode()).hexdigest()[:16]
+    out = DATA_DIR / "cache" / "thumbs" / f"{key}.jpg"
+    if out.exists():
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    for seek in (at, 0.0):
+        subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", "-ss", f"{seek}", "-i", str(path),
+                        "-frames:v", "1", "-q:v", "3", str(out)], capture_output=True)
+        if out.exists():
+            return out
+    raise RuntimeError(f"could not read a frame from {path.name}")
+
+
+class ClipReader:
+    """Decode a video clip with FFmpeg, scaled and cropped to fill ``size``, looping if it is too short."""
+
+    def __init__(self, path: Path, size: tuple[int, int], fps: int, duration: float):
+        self.size = size
+        self.frame_bytes = size[0] * size[1] * 3
+        w, h = size
+        try:
+            clip_len = media_duration(path)
+        except RuntimeError:
+            clip_len = 0.0
+        # Skip a little of the start (stock clips often open on a static or fading frame)
+        offset = min(1.0, clip_len * 0.1) if clip_len > duration + 1.0 else 0.0
+        vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={fps}"
+        cmd = [ffmpeg_exe(), "-loglevel", "error", "-stream_loop", "-1", "-ss", f"{offset:.2f}", "-i", str(path),
+               "-t", f"{duration + 1.0:.2f}", "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.frame_bytes * 2)
+        self.last: Image.Image | None = None
+
+    def frame(self, _t: float) -> Image.Image:
+        assert self.proc.stdout is not None
+        data = self.proc.stdout.read(self.frame_bytes)
+        if len(data) == self.frame_bytes:
+            self.last = Image.frombytes("RGB", self.size, data)
+        if self.last is None:
+            self.last = Image.new("RGB", self.size, (8, 6, 12))  # unreadable clip: dark frame
+        return self.last
+
+    def close(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait()
+        if self.proc.stdout:
+            self.proc.stdout.close()
+
+
+class KenBurns:
+    """A still image that slowly zooms (and drifts) over the scene."""
+
+    ZOOM = 0.12
+
+    def __init__(self, path: Path, size: tuple[int, int], duration: float, seed: int = 0):
+        self.size = size
+        self.duration = max(duration, 0.1)
+        w, h = size
+        big = (round(w * (1 + self.ZOOM)), round(h * (1 + self.ZOOM)))
+        with Image.open(path) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            self.image = ImageOps.fit(im, big, Image.LANCZOS)
+        self.zoom_in = seed % 2 == 0
+        self.pan = ((seed * 37) % 3 - 1) * 0.5  # -0.5, 0 or 0.5 of the spare width
+
+    def frame(self, t: float) -> Image.Image:
+        w, h = self.size
+        p = min(max(t / self.duration, 0.0), 1.0)
+        p = p * p * (3 - 2 * p)  # smoothstep
+        z = (self.ZOOM * p) if self.zoom_in else (self.ZOOM * (1 - p))
+        cw = min(w * (1 + self.ZOOM - z), self.image.width)
+        ch = min(h * (1 + self.ZOOM - z), self.image.height)
+        spare_w, spare_h = self.image.width - cw, self.image.height - ch
+        x = spare_w / 2 + self.pan * spare_w / 2 * (p - 0.5) * 2
+        x = min(max(x, 0.0), spare_w)
+        y = max(spare_h / 2, 0.0)
+        box = (x, y, x + cw, y + ch)
+        return self.image.resize(self.size, Image.BILINEAR, box=box)
+
+    def close(self) -> None:
+        pass

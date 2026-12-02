@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block title %}Settings · VOIDRUSH Video Maker{% endblock %}
+{% block style %}
+  .field { padding:18px 20px; border-top:1px solid var(--line); }
+  .field:first-child { border-top:0; }
+  .field label { display:block; font-weight:600; margin-bottom:2px; }
+  .help { color:var(--muted); font-size:13px; margin:0 0 10px; }
+  .inputs { display:flex; gap:8px; align-items:center; }
+  input, select { flex:1; background:var(--field); color:var(--text); border:1px solid var(--line); border-radius:10px;
+                  padding:10px 12px; font:inherit; min-width:0; }
+  input:focus, select:focus { outline:2px solid var(--purple); outline-offset:-1px; }
+  .small { padding:8px 12px; font-size:13px; }
+  .state { font-size:13px; margin-top:8px; }
+  .state.set { color:var(--ok); } .state.unset { color:var(--muted); } .state.env { color:var(--warn); }
+  .bar { display:flex; gap:10px; align-items:center; margin-top:20px; flex-wrap:wrap; }
+  #msg { font-size:14px; }
+  #results { margin-top:16px; }
+  .note { color:var(--muted); font-size:13px; margin-top:24px; }
+{% endblock %}
+{% block content %}
+  <h1>Settings</h1>
+  <p class="tag">API keys and defaults. Saved to <code>.env</code> on this computer and applied right away, with no restart.</p>
+
+  <form id="form" class="panel" autocomplete="off">
+    {% for f in fields %}
+    <div class="field" data-name="{{ f.name }}" data-kind="{{ f.kind }}">
+      <label for="in-{{ f.name }}">{{ f.label }}</label>
+      <p class="help">{{ f.help }}{% if f.link %} Get it free at <a href="{{ f.link }}" target="_blank" rel="noopener noreferrer">{{ f.link.split('//')[1] }}</a>.{% endif %}</p>
+      <div class="inputs">
+        {% if f.kind == "secret" %}
+          <input id="in-{{ f.name }}" type="password" spellcheck="false" autocomplete="new-password"
+                 placeholder="{{ 'Paste a new key to replace it' if f.is_set else 'Paste your key' }}">
+          <button type="button" class="secondary small" data-toggle>Show</button>
+          {% if f.is_set %}<button type="button" class="secondary small" data-clear>Remove</button>{% endif %}
+        {% elif f.kind == "select" %}
+          <select id="in-{{ f.name }}">
+            {% for value, label in f.options.items() %}
+            <option value="{{ value }}" {{ 'selected' if value == f.display }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        {% else %}
+          <input id="in-{{ f.name }}" type="{{ 'number' if f.kind == 'number' else 'text' }}" value="{{ f.display }}"
+                 placeholder="{{ f.placeholder }}" spellcheck="false" {% if f.kind == 'number' %}min="0" max="30"{% endif %}>
+        {% endif %}
+      </div>
+      {% if f.kind == "secret" %}
+      <div class="state {{ 'env' if f.from_environment else ('set' if f.is_set else 'unset') }}" id="state-{{ f.name }}">
+        {% if f.from_environment %}Set by an environment variable, which overrides this page.
+        {% elif f.is_set %}✓ {{ f.display }}{% else %}Not set{% endif %}
+      </div>
+      {% elif f.from_environment %}
+      <div class="state env">Set by an environment variable, which overrides this page.</div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </form>
+
+  <div class="bar">
+    <button id="save" type="submit" form="form">Save</button>
+    <button id="test" type="button" class="secondary">Test keys</button>
+    <span id="msg"></span>
+  </div>
+  <div class="panel" id="results" hidden></div>
+
+  <p class="note">Keys stay on this computer. They are never shown in full here and never committed to git.</p>
+{% endblock %}
+{% block script %}
+<script>
+  const form = document.getElementById("form"), msg = document.getElementById("msg");
+  const clear = new Set();
+
+  function say(text, cls) { msg.textContent = text; msg.className = cls || ""; }
+
+  form.querySelectorAll("[data-toggle]").forEach((b) => b.addEventListener("click", () => {
+    const input = b.parentElement.querySelector("input");
+    input.type = input.type === "password" ? "text" : "password";
+    b.textContent = input.type === "password" ? "Show" : "Hide";
+  }));
+
+  form.querySelectorAll("[data-clear]").forEach((b) => b.addEventListener("click", () => {
+    const field = b.closest(".field"), name = field.dataset.name, state = document.getElementById("state-" + name);
+    if (clear.has(name)) {
+      clear.delete(name); b.textContent = "Remove"; state.textContent = "Removal cancelled"; state.className = "state unset";
+    } else {
+      clear.add(name); b.textContent = "Undo"; state.textContent = "Will be removed when you save"; state.className = "state env";
+    }
+  }));
+
+  function applyState(fields) {
+    for (const f of fields) {
+      if (f.kind !== "secret") continue;
+      const state = document.getElementById("state-" + f.name);
+      if (!state) continue;
+      if (f.from_environment) { state.textContent = "Set by an environment variable, which overrides this page."; state.className = "state env"; }
+      else if (f.is_set) { state.textContent = "✓ " + f.display; state.className = "state set"; }
+      else { state.textContent = "Not set"; state.className = "state unset"; }
+    }
+  }
+
+  async function post(url, body) {
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || data.detail || res.statusText);
+    return data;
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const values = {};
+    form.querySelectorAll(".field").forEach((f) => {
+      const input = f.querySelector("input, select"), name = f.dataset.name;
+      if (f.dataset.kind === "secret" && !input.value.trim()) return;  // blank = keep current key
+      if (clear.has(name)) return;
+      values[name] = input.value;
+    });
+    const save = document.getElementById("save");
+    save.disabled = true; say("Saving…");
+    try {
+      const data = await post("/api/settings", { values, clear: [...clear] });
+      form.querySelectorAll('.field[data-kind="secret"] input').forEach((i) => { i.value = ""; i.type = "password"; });
+      form.querySelectorAll("[data-toggle]").forEach((b) => (b.textContent = "Show"));
+      clear.clear();
+      form.querySelectorAll("[data-clear]").forEach((b) => (b.textContent = "Remove"));
+      applyState(data.fields);
+      say(data.changed.length ? `✓ Saved ${data.changed.length} change${data.changed.length > 1 ? "s" : ""}` : "✓ Nothing changed", "OK");
+    } catch (err) {
+      say("✗ " + err.message, "FAIL");
+    } finally { save.disabled = false; }
+  });
+
+  document.getElementById("test").addEventListener("click", async (e) => {
+    const btn = e.currentTarget, panel = document.getElementById("results");
+    btn.disabled = true; say("Testing saved keys…"); panel.hidden = true; panel.replaceChildren();
+    try {
+      const data = await post("/api/settings/test");
+      if (!data.checks.length) { say("No keys saved yet. Paste a key and click Save first.", "WARN"); return; }
+      for (const c of data.checks) {
+        const row = document.createElement("div"); row.className = "row";
+        const state = c.ok ? "OK" : "FAIL";
+        for (const [cls, text] of [["badge " + state, state], ["", c.name.replace(" (online)", "")], ["detail", c.detail]]) {
+          const span = document.createElement("span"); span.className = cls; span.textContent = text; row.append(span);
+        }
+        panel.append(row);
+      }
+      panel.hidden = false;
+      const failed = data.checks.filter((c) => !c.ok).length;
+      say(failed ? `✗ ${failed} key${failed > 1 ? "s" : ""} failed (see below)` : "✓ All saved keys work", failed ? "FAIL" : "OK");
+    } catch (err) {
+      say("✗ " + err.message, "FAIL");
+    } finally { btn.disabled = false; }
+  });
+</script>
+{% endblock %}

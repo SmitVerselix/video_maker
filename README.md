@@ -2,14 +2,23 @@
 
 Paste a Hindi voiceover script → get a finished YouTube Short (or long video) plus the title, description, hashtags, tags, pinned comment, thumbnail and Instagram caption to post it with. Runs locally, free services only. See [PLAN.md](PLAN.md) for the full design.
 
-**Status:** Phases 1–2 done. A script becomes a 1080×1920 Short with Hindi voiceover and word-by-word highlighted captions on an animated VOIDRUSH background. Stock footage and AI visuals come in Phase 3, and the browser Generate page in Phase 6.
+**Status:** Phases 1–2 done; Phase 3 built (live test with API keys pending). A script becomes a 1080×1920 Short: Hindi voiceover, scenes with stock footage / AI images / graphic cards / your own media, and word-by-word highlighted captions (Devanagari or Roman Hinglish). The browser Generate page arrives in Phase 6.
 
 ## Make a Short (command line, until the web page arrives)
 
 ```bash
 .venv/bin/python -m app.make --file samples/day01_mrbeast.txt
 .venv/bin/python -m app.make "MrBeast इतना बड़ा YouTuber कैसे बना? ..." --voice hi-IN-SwaraNeural
+.venv/bin/python -m app.make --file script.txt --captions roman --media my_clip.mp4 photo.jpg
 ```
+
+| Option | Meaning |
+|---|---|
+| `--captions devanagari` / `roman` | Captions as written, or Roman Hinglish ("kaise bana?") |
+| `--media FILE ...` | Your own images/clips; each goes into the scene it fits best |
+| `--voice` | `hi-IN-MadhurNeural` (default) or `hi-IN-SwaraNeural` |
+
+`scenes.json` in the output folder shows which visual each scene got and why (including fallbacks). `meta.json` lists stock footage credits.
 
 The video and its working files (voice, word timings, captions) go to `output/videos/<timestamp>/`.
 
@@ -31,7 +40,7 @@ git clone <repo-url> video_maker; cd video_maker
 .\run.ps1           # or double-click run.bat
 ```
 
-Setup creates `.venv`, installs packages, creates `.env` (asks for API keys; press Enter to skip, since they're only needed from Phase 3) and runs the health check.
+Setup creates `.venv`, installs packages, creates `.env` (asks for API keys; press Enter to skip and add them later on the Settings page) and runs the health check.
 
 ## Useful commands
 
@@ -45,15 +54,19 @@ Setup creates `.venv`, installs packages, creates `.env` (asks for API keys; pre
 
 On Windows use `.venv\Scripts\python.exe` instead of `.venv/bin/python`.
 
-## API keys (free, from Phase 3)
+## API keys (free)
+
+Add or change keys any time on the **Settings** page (`./run.sh`, then http://127.0.0.1:8000/settings): paste, **Save**, **Test keys**. Changes apply immediately with no restart. Keys are saved to `.env` on your computer (owner-only, git-ignored) and are never shown in full again.
 
 | Key | Get it at |
 |---|---|
 | `GEMINI_API_KEY` | https://aistudio.google.com/apikey |
 | `PEXELS_API_KEY` | https://www.pexels.com/api/ |
 | `PIXABAY_API_KEY` | https://pixabay.com/api/docs/ |
+| `POLLINATIONS_API_KEY` (optional) | https://enter.pollinations.ai. Without it, AI images are limited to 1 per ~45 s, so max 2 per video |
 
-Keys live in `.env`, which is git-ignored and never committed.
+Without keys everything still works: visuals are planned offline and scenes fall back to AI images and graphic cards. Check your keys with `.venv/bin/python -m app.doctor --online`.
+
 
 ## Fonts
 

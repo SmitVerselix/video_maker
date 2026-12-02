@@ -9,3 +9,4 @@ pythonpath = ["."]
 testpaths = ["tests"]
 markers = ["online: needs internet (run with: pytest -m online)"]
 addopts = "-m 'not online'"
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]

@@ -9,6 +9,7 @@ pillow>=13,<14
 uharfbuzz>=0.57,<1
 freetype-py>=2.5,<3
 
-# Voice + media
+# Voice + media + web APIs (Gemini, Pexels, Pixabay, Pollinations)
+httpx>=0.28,<1
 edge-tts>=7.4,<8
 imageio-ffmpeg>=0.8,<1

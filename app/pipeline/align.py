@@ -14,8 +14,9 @@ from dataclasses import asdict, dataclass
 
 from app.pipeline.tts import Word
 
-# Punctuation after which a caption group should end.
-_BREAK_CHARS = set("।॥.?!,;:…—–-")
+# Punctuation after which a caption group should end; the first set also ends a sentence.
+_SENTENCE_CHARS = set("।॥.?!")
+_BREAK_CHARS = _SENTENCE_CHARS | set(",;:…—–-")
 # Characters stripped from the edges of a displayed caption word ("?" and "!" are kept).
 _STRIP_CHARS = "\"'“”‘’«»()[]{}<>.,;:।॥…—–-*_#"
 _LOOKAHEAD = 4  # how far ahead in the TTS words to look for a match
@@ -28,6 +29,7 @@ class CaptionWord:
     start: float
     end: float
     break_after: bool = False  # sentence/clause ends after this word
+    sentence_end: bool = False  # a full sentence ends after this word
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -46,17 +48,19 @@ def _norm(s: str) -> str:
     return "".join(ch for ch in s if unicodedata.category(ch)[0] in "LMN")
 
 
-def _tokens(script: str) -> list[tuple[str, bool]]:
-    """Split into (display text, break_after) pairs. Pure-punctuation tokens mark a break on the previous word."""
-    out: list[tuple[str, bool]] = []
+def _tokens(script: str) -> list[tuple[str, bool, bool]]:
+    """Split into (display text, break_after, sentence_end). Pure-punctuation tokens mark the previous word."""
+    out: list[tuple[str, bool, bool]] = []
     for raw in script.split():
         display = raw.strip(_STRIP_CHARS)
-        ends_with_break = raw.rstrip("\"'“”‘’)»")[-1:] in _BREAK_CHARS
+        last = raw.rstrip("\"'“”‘’)»")[-1:]
+        brk, sent = last in _BREAK_CHARS, last in _SENTENCE_CHARS
         if not _norm(display):
-            if out and ends_with_break:
-                out[-1] = (out[-1][0], True)
+            if out and brk:
+                prev = out[-1]
+                out[-1] = (prev[0], True, prev[2] or sent)
             continue
-        out.append((display, ends_with_break))
+        out.append((display, brk, sent))
     return out
 
 
@@ -65,7 +69,7 @@ def align(script: str, words: list[Word], audio_duration: float) -> list[Caption
     spoken = [(_norm(w.text), w) for w in words]
     times: list[tuple[float, float] | None] = []
     j = 0
-    for display, _ in tokens:
+    for display, _, _ in tokens:
         key = _norm(display)
         found = None
         for k in range(j, min(j + _LOOKAHEAD, len(spoken))):
@@ -88,7 +92,7 @@ def align(script: str, words: list[Word], audio_duration: float) -> list[Caption
             times.append(None)
 
     _interpolate(times, audio_duration)
-    return [CaptionWord(d, s, e, brk) for (d, brk), (s, e) in zip(tokens, times)]  # type: ignore[misc]
+    return [CaptionWord(d, s, e, brk, sent) for (d, brk, sent), (s, e) in zip(tokens, times)]  # type: ignore[misc]
 
 
 def _interpolate(times: list[tuple[float, float] | None], audio_duration: float) -> None:
