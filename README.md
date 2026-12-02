@@ -2,7 +2,16 @@
 
 Paste a Hindi voiceover script → get a finished YouTube Short (or long video) plus the title, description, hashtags, tags, pinned comment, thumbnail and Instagram caption to post it with. Runs locally, free services only. See [PLAN.md](PLAN.md) for the full design.
 
-**Status:** Phase 1 done (setup, health checks, Hindi text rendering, Hindi voice + word timings). Video generation starts in Phase 2.
+**Status:** Phases 1–2 done. A script becomes a 1080×1920 Short with Hindi voiceover and word-by-word highlighted captions on an animated VOIDRUSH background. Stock footage and AI visuals come in Phase 3, and the browser Generate page in Phase 6.
+
+## Make a Short (command line, until the web page arrives)
+
+```bash
+.venv/bin/python -m app.make --file samples/day01_mrbeast.txt
+.venv/bin/python -m app.make "MrBeast इतना बड़ा YouTuber कैसे बना? ..." --voice hi-IN-SwaraNeural
+```
+
+The video and its working files (voice, word timings, captions) go to `output/videos/<timestamp>/`.
 
 ## Install
 

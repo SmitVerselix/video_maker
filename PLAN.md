@@ -72,7 +72,7 @@ Library entry: video.mp4 + thumbnail.png + posting details (+ .srt for 16:9)
 | Database | SQLite | Library of videos, zero setup |
 | Voice | `edge-tts` | Free Hindi neural voices with word timings |
 | Timing fallback | `faster-whisper` (small, CPU, int8), only if ever needed | Phase 1 confirmed Edge TTS returns Hindi word timings directly |
-| Video | MoviePy 2 + FFmpeg | Compositing and export (H.264 + AAC) |
+| Video | Own Pillow frame renderer piped into FFmpeg (replaced MoviePy in Phase 2) | Faster on CPU-only laptops (caption images are cached and reused), full control over caption animation, one less dependency. Exports H.264 + AAC, loudness-normalised to −14 LUFS |
 | FFmpeg | Bundled via `imageio-ffmpeg` (system FFmpeg used if present) | No separate install on any OS |
 | Text and graphics | Pillow + HarfBuzz (`uharfbuzz`) + FreeType (`freetype-py`) | Correct Hindi conjuncts and matras on every OS, no system libraries |
 | Music and SFX | NumPy synthesis → WAV | Original audio, no licensing issues |
@@ -177,7 +177,7 @@ On Windows, `setup.bat` / `run.bat` can be double-clicked.
 
 **Free keys you'll need:** Gemini (Google AI Studio), Pexels, Pixabay. Pollinations and Edge TTS need no key.
 
-Expected render time on a laptop without a GPU: roughly 2–6 minutes for a 60–90 sec Short. Long-form scales with length. To be measured in Phase 2.
+Measured in Phase 2 (Intel i5-10400, no GPU): a 58 sec Short (voice + captions + background) takes about 70 sec in total. Stock footage and music (Phases 3–4) will add some time.
 
 ---
 
@@ -186,8 +186,8 @@ Expected render time on a laptop without a GPU: roughly 2–6 minutes for a 60�
 | # | Phase | Done when |
 |---|---|---|
 | 1 ✅ | **Foundation + risk checks** — repo skeleton, setup/run scripts, `.env` handling. Spike: render Devanagari captions correctly (conjuncts like क्ष, त्र, matras). Spike: Edge TTS Hindi word timestamps | A test frame shows correct Hindi text, and the TTS returns word timings, on Mac and Windows |
-| 2 | **Core Short** — script → Edge TTS → word-highlight captions → plain branded background → 1080×1920 MP4 | A 60–90 sec Short with synced captions plays correctly |
-| 3 | **Visuals** — Gemini scene planner, Pexels/Pixabay fetch, Pollinations images, graphic cards, upload auto-placement, Ken Burns motion, fallbacks when a source fails | Every scene gets a relevant visual automatically |
+| 2 ✅ | **Core Short** — script → Edge TTS → word-highlight captions → plain branded background → 1080×1920 MP4 | A 60–90 sec Short with synced captions plays correctly |
+| 3 | **Visuals** — Roman Hinglish caption option (Gemini transliteration), Gemini scene planner, Pexels/Pixabay fetch, Pollinations images, graphic cards, upload auto-placement, Ken Burns motion, fallbacks when a source fails | Every scene gets a relevant visual automatically |
 | 4 | **Audio + branding** — synth music bed, SFX on cuts, ducking, text logo, intro sting, outro CTA, progress bar | Finished-looking Short in VOIDRUSH style |
 | 5 | **Posting kit** — Gemini metadata (per-video language), thumbnail generator, Instagram caption | All copy fields + thumbnail produced |
 | 6 | **Web app + library** — Generate page with progress, video page with copy buttons, library with Posted toggle, settings | Full flow in the browser: paste → download → copy |

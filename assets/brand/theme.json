@@ -1,0 +1,29 @@
+{
+  "channel_name": "VOIDRUSH",
+  "tagline": "The Internet. Unfiltered.",
+  "colors": {
+    "bg_top": "#07060b",
+    "bg_bottom": "#160d2b",
+    "glow_1": "#7c3aed",
+    "glow_2": "#c026d3",
+    "text": "#ffffff",
+    "highlight": "#c084fc",
+    "stroke": "#000000"
+  },
+  "captions": {
+    "font": "Poppins-Black.ttf",
+    "size": 96,
+    "stroke_width": 8,
+    "max_words": 3,
+    "max_width": 880,
+    "center_y": 1180,
+    "line_gap": 0.12,
+    "pop_in_seconds": 0.12,
+    "shadow": true
+  },
+  "video": {
+    "fps": 30,
+    "short_size": [1080, 1920],
+    "tail_seconds": 0.6
+  }
+}
