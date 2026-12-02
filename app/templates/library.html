@@ -21,6 +21,8 @@
   .info span { font-size:12px; color:var(--muted); }
   .empty { text-align:center; padding:60px 20px; color:var(--muted); }
   .counts { color:var(--muted); font-size:14px; }
+  .yt-line { font-size:12px; color:var(--muted); display:flex; gap:10px; flex-wrap:wrap; }
+  .yt-line b { color:var(--purple-soft); font-weight:700; }
 {% endblock %}
 {% block content %}
   <div style="display:flex; justify-content:space-between; align-items:baseline; gap:12px; flex-wrap:wrap">
@@ -62,11 +64,29 @@
       if (v.format === "long") cover.append(el("span", { className: "fmt", textContent: "16:9" }));
       return el("a", { className: "item" + (v.format === "long" ? " long" : ""), href: `/videos/${encodeURIComponent(v.id)}` }, cover,
         el("div", { className: "info" }, el("strong", { textContent: v.title || "Untitled" }),
-          el("span", { textContent: new Date(v.created).toLocaleString() })));
+          el("span", { textContent: new Date(v.created).toLocaleString() }), youtubeLine(v.youtube)));
     }));
     document.getElementById("empty").hidden = shown.length > 0;
     const posted = videos.filter((v) => v.posted).length, ready = videos.filter((v) => v.status === "done" && !v.posted).length;
     document.getElementById("counts").textContent = `${videos.length} videos · ${ready} ready to post · ${posted} posted`;
+  }
+
+  function youtubeLine(y) {
+    if (!y) return null;
+    const words = { queued: "Uploading…", uploading: "Uploading…", processing: "Processing…", finishing: "Finishing…",
+                    failed: "Upload failed", removed: "Removed", published: "Live", scheduled: "Scheduled" };
+    const line = el("div", { className: "yt-line" }, el("b", { textContent: "▶ " + (words[y.status] || y.status) }));
+    if (y.status === "scheduled" && y.publish_at) line.append(el("span", { textContent: new Date(y.publish_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) }));
+    if (y.views != null && y.status === "published") line.append(el("span", { textContent: `👁 ${y.views.toLocaleString()} · 👍 ${(y.likes || 0).toLocaleString()}` }));
+    return line;
+  }
+
+  async function refreshStats() {  // views/likes; the server refreshes at most every 30 minutes
+    if (!videos.some((v) => v.youtube && ["published", "scheduled"].includes(v.youtube.status))) return;
+    try {
+      const res = await api("/api/youtube/stats", { method: "POST" });
+      if (res.posts) { videos = videos.map((v) => ({ ...v, youtube: res.posts[v.id] || v.youtube })); render(); }
+    } catch { /* stats are optional */ }
   }
 
   document.getElementById("q").addEventListener("input", render);
@@ -83,5 +103,6 @@
   }
   render();
   setTimeout(refresh, 3000);
+  refreshStats();
 </script>
 {% endblock %}

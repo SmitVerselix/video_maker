@@ -222,3 +222,85 @@ Measured in Phase 4 (Intel i5-10400, no GPU): a 60 sec Short with photos, motion
 1. Approval of this plan (or changes)
 2. Free API keys when we reach Phase 3 (Pexels, Pixabay) and Phase 3/5 (Gemini). Not needed for Phases 1–2
 3. Confirmation to start with **Phase 1**
+
+---
+
+## Phase 9 — Post & schedule on YouTube from the dashboard (built; live test pending your OAuth client)
+
+### Your answers
+
+| Area | Decision |
+|---|---|
+| Google credentials | OAuth client of type **Web application**, uploaded on the Settings page |
+| Consent screen | Currently **Testing** → switch to **In production** (otherwise Google expires the login every 7 days) |
+| Channel | VOIDRUSH is on the Google account itself |
+| On upload | Video + title, description, tags · custom thumbnail · `.srt` subtitles for long videos (no auto comment) |
+| Before upload | **Review screen** pre-filled from the posting kit |
+| Default visibility | **Public** (Unlisted / Private selectable per video) |
+| Scheduling | **YouTube publishes it**: upload now as private with a publish time; works with the computer off |
+| Timezone | The computer's timezone |
+| Schedule picker | Manual date & time each time |
+| After posting | YouTube link + status in the Library (auto-marked Posted) · views & likes |
+| Made for kids / AI disclosure | **Always ask**: both start empty on the review screen and must be chosen |
+
+### Facts checked in YouTube's docs (Dec 2026)
+
+- Uploads from personal (unverified) API projects are **no longer locked to private** (changed Nov 2, 2026).
+- Quota: 100 uploads/day plus 10,000 units/day for everything else (thumbnail 50, captions 400, stats lookups 1). Plenty for daily videos.
+- Scheduling: `status.privacyStatus = private` + `status.publishAt` (ISO 8601) on a never-published video; YouTube makes it public at that time.
+- Thumbnails (JPG/PNG, up to 50 MB) can be set for Shorts too, once processing has finished. Custom thumbnails need a verified channel.
+- Captions need the `youtube.force-ssl` permission; uploads need `youtube.upload`.
+- Title ≤ 100 characters, description ≤ 5,000 bytes.
+- Consent screen in **Testing** → refresh tokens expire after **7 days**.
+
+### What you do once in Google Cloud Console
+
+1. **Credentials → your Web application client → Authorized redirect URIs**: add `http://127.0.0.1:8000/youtube/callback` (and `http://localhost:8000/youtube/callback` if you open the app via localhost). Port = the app's port.
+2. **Google Auth Platform → Audience**: click **Publish app** (→ In production). Signing in then shows "Google hasn't verified this app" once: *Advanced → Go to (app)*. That's expected for a personal tool.
+3. **Data access / Scopes**: add `.../auth/youtube.upload` and `.../auth/youtube.force-ssl`.
+4. Make sure **YouTube Data API v3** is enabled (you said it is) and the channel is **verified** (phone) for custom thumbnails and videos over 15 minutes.
+
+### How it will work
+
+**Settings → YouTube** section
+- Upload the client JSON (checked: must be a Web application client; shows the redirect URI you need to add). Stored in `data/youtube/` (git-ignored, owner-only).
+- **Connect YouTube** → Google sign-in (with a CSRF `state` + PKCE) → back to the app. Shows the connected channel's name, picture and subscriber count, so uploads can't go to the wrong channel.
+- **Disconnect** (revokes the token). If Google ever expires the login, every page shows a "Reconnect YouTube" banner instead of failing silently.
+
+**Video page → "Post to YouTube" → review screen**
+- Title: the 3 suggestions as choices + an editable field (100-character counter).
+- Description (with chapters + hashtags) and tags, editable, with limits shown.
+- Category (Entertainment), video language Hindi.
+- Visibility: Public (default) / Unlisted / Private.
+- **Post now** or **Schedule** (date & time picker in the computer's timezone; must be in the future; sent to YouTube in UTC).
+- **Made for kids** and **AI disclosure**: no default, must be chosen (the checklist's advice is shown next to them).
+- Thumbnail (on) and subtitles (on for long videos) switches.
+- Warning if this video was already uploaded before.
+
+**Upload job** (runs in the background, separate from rendering, so you can keep making videos)
+1. Resumable upload of the MP4 with live progress (survives network hiccups).
+2. Wait for YouTube's processing → set the thumbnail.
+3. Long videos: upload `captions.srt` as Hindi subtitles.
+4. Save the YouTube ID/link, mark the video Posted. Status shown on the video page and Library card: Uploading 45% → Processing → Scheduled for 5 Dec, 6:00 PM / Live / Failed (with reason + Retry).
+
+**Library**: YouTube link, status, and views · likes · comments for posted videos (refreshed when you open the Library, at most every 30 minutes, 1 quota unit per 50 videos). Scheduled videos switch to "Live" after their publish time.
+
+### Technical notes
+- Official Google libraries: `google-auth`, `google-auth-oauthlib`, `google-api-python-client` (resumable uploads, retries).
+- New table `youtube_posts` (video, YouTube ID, status, visibility, publish time, title used, error, views/likes/comments, last refreshed).
+- Tokens never reach the browser; all YouTube endpoints use the existing same-origin protection; OAuth `state` verified on callback.
+- Clear messages for quota exceeded, expired login, unverified channel (thumbnail refused), and upload errors.
+- Each computer connects separately (tokens are per computer, never in git).
+
+### Testing
+- Automated tests with Google's API mocked: sign-in flow, state check, upload/processing/thumbnail/captions steps, scheduling time conversion, expired-login handling, stats refresh.
+- One live test on your channel, **only with your go-ahead**: a short test video uploaded as **Private**, so nobody sees it; you check it in Studio and delete it.
+
+🔶 = built and tested against a simulated YouTube; the live test needs your OAuth client (docs/youtube-setup.md).
+
+| # | Step | Done when |
+|---|---|---|
+| 9.1 🔶 | Settings: upload credentials, Connect/Disconnect, channel shown | Your channel appears in Settings |
+| 9.2 🔶 | Review screen + upload job (video, title, description, tags, visibility, made-for-kids, AI disclosure) | A private test upload appears in Studio |
+| 9.3 🔶 | Scheduling (publishAt) + thumbnail + subtitles | A scheduled test shows the right time, thumbnail and subtitles in Studio |
+| 9.4 🔶 | Library status, links, views & likes, expired-login banner | Library shows link + stats |

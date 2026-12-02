@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+from urllib.parse import urlencode
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -14,7 +15,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from app import jobs, library, settings_store
+from app import jobs, library, settings_store, youtube_posts
+from app.services import youtube
 from app.brand import theme
 from app.config import get_settings
 from app.doctor import online_service_checks, run_checks
@@ -35,6 +37,7 @@ OPTION_KEYS = ("intro", "outro", "music", "sfx", "watermark", "progress_bar")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     library.startup_sync()
+    youtube_posts.startup_sync()
     yield
 
 
@@ -62,7 +65,8 @@ def same_origin(request: Request) -> None:
 
 
 def _page(request: Request, name: str, page: str, **ctx) -> HTMLResponse:
-    return TEMPLATES.TemplateResponse(request, name, {"page": page, **ctx})
+    yt_expired = youtube.status("127.0.0.1")["expired"]  # shows a "Reconnect YouTube" banner on every page
+    return TEMPLATES.TemplateResponse(request, name, {"page": page, "youtube_expired": yt_expired, **ctx})
 
 
 def _defaults() -> dict:
@@ -131,7 +135,7 @@ def generate_page(request: Request, source_id: str | None = Query(None, alias="f
 
 @app.get("/library", response_class=HTMLResponse)
 def library_page(request: Request):
-    return _page(request, "library.html", "library", width=1080, videos=[v.to_dict() for v in library.list_videos()])
+    return _page(request, "library.html", "library", width=1080, videos=_with_youtube(library.list_videos()))
 
 
 @app.get("/videos/{video_id}", response_class=HTMLResponse)
@@ -143,8 +147,83 @@ def video_page(request: Request, video_id: str):
 
 
 @app.get("/settings", response_class=HTMLResponse)
-def settings_page(request: Request):
-    return _page(request, "settings.html", "settings", fields=settings_store.describe())
+def settings_page(request: Request, yt: str = "", yt_error: str = ""):
+    return _page(request, "settings.html", "settings", fields=settings_store.describe(),
+                 youtube=youtube.status(_host(request)), yt_message=yt, yt_error=yt_error[:300])
+
+
+def _host(request: Request) -> str:
+    return request.headers.get("host", f"127.0.0.1:{get_settings().port}")
+
+
+def _local_host_only(request: Request) -> None:
+    """For page visits (no JSON): only our own host names (blocks DNS-rebinding tricks)."""
+    host = _host(request)
+    hostname = host.split("]")[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
+    if hostname not in LOCAL_HOSTS | {get_settings().host}:
+        raise HTTPException(403, "Forbidden host")
+
+
+# ---------- YouTube connection ----------
+
+@app.get("/api/youtube/status", dependencies=[Depends(same_origin)])
+def youtube_status(request: Request):
+    return youtube.status(_host(request))
+
+
+@app.post("/api/youtube/client", dependencies=[Depends(same_origin)])
+async def youtube_upload_client(request: Request, file: UploadFile = File(...)):
+    raw = await file.read(65_537)
+    if len(raw) > 65_536:
+        return JSONResponse({"error": "That file is too big to be a Google OAuth client JSON."}, status_code=400)
+    try:
+        youtube.save_client(raw)
+    except youtube.YouTubeError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return youtube.status(_host(request))
+
+
+@app.delete("/api/youtube/client", dependencies=[Depends(same_origin)])
+def youtube_remove_client(request: Request):
+    youtube.remove_client()
+    return youtube.status(_host(request))
+
+
+@app.get("/youtube/connect", dependencies=[Depends(_local_host_only)])
+def youtube_connect(request: Request):
+    try:
+        url = youtube.start_sign_in(youtube.redirect_uri_for(_host(request)))
+    except youtube.YouTubeError as e:
+        return RedirectResponse("/settings?" + urlencode({"yt_error": str(e)}) + "#youtube", status_code=303)
+    return RedirectResponse(url, status_code=303)
+
+
+@app.get("/youtube/callback", dependencies=[Depends(_local_host_only)])
+def youtube_callback(state: str = "", code: str = "", error: str = ""):
+    """Google sends the browser back here after sign-in. Protected by the one-time `state` value."""
+    if error:
+        msg = "You cancelled the Google sign-in." if error == "access_denied" else f"Google sign-in failed ({error})."
+        return RedirectResponse("/settings?" + urlencode({"yt_error": msg}) + "#youtube", status_code=303)
+    try:
+        youtube.finish_sign_in(state, code)
+    except youtube.YouTubeError as e:
+        return RedirectResponse("/settings?" + urlencode({"yt_error": str(e)}) + "#youtube", status_code=303)
+    return RedirectResponse("/settings?yt=connected#youtube", status_code=303)
+
+
+@app.post("/api/youtube/disconnect", dependencies=[Depends(same_origin)])
+def youtube_disconnect(request: Request):
+    youtube.disconnect()
+    return youtube.status(_host(request))
+
+
+@app.post("/api/youtube/refresh", dependencies=[Depends(same_origin)])
+def youtube_refresh(request: Request):
+    try:
+        youtube.refresh_channel()
+    except youtube.YouTubeError as e:
+        return JSONResponse({"error": str(e), **youtube.status(_host(request))}, status_code=400)
+    return youtube.status(_host(request))
 
 
 @app.get("/status", response_class=HTMLResponse)
@@ -164,6 +243,7 @@ def _read_json(path: Path):
 def _video_details(v: library.Video) -> dict:
     d = v.to_dict()
     d["queue_position"] = jobs.queue_position(v.id)
+    d["youtube"] = youtube_posts.summary(youtube_posts.latest_for(v.id))
     if v.status == "done":
         meta = _read_json(v.folder / "meta.json") or {}
         d["posting"] = _read_json(v.folder / "posting.json")
@@ -278,9 +358,14 @@ async def create_video(
     return {"id": video_id, "url": f"/videos/{video_id}"}
 
 
+def _with_youtube(videos: list[library.Video]) -> list[dict]:
+    posts = youtube_posts.latest_for_all()
+    return [v.to_dict() | {"youtube": youtube_posts.summary(posts.get(v.id))} for v in videos]
+
+
 @app.get("/api/videos")
 def list_videos_api(posted: bool | None = None, q: str = ""):
-    return {"videos": [v.to_dict() for v in library.list_videos(posted, q.strip())]}
+    return {"videos": _with_youtube(library.list_videos(posted, q.strip()))}
 
 
 @app.get("/api/videos/{video_id}")
@@ -318,6 +403,82 @@ def regenerate_posting_api(video_id: str):
     details = _video_details(library.get(video_id))
     details["posting_source"] = kit.source
     return details
+
+
+# ---------- posting to YouTube ----------
+
+@app.get("/videos/{video_id}/youtube", response_class=HTMLResponse)
+def youtube_post_page(request: Request, video_id: str):
+    v = library.get(video_id)
+    if v is None or v.status != "done":
+        return RedirectResponse(f"/videos/{video_id}" if v else "/library", status_code=303)
+    meta = _read_json(v.folder / "meta.json") or {}
+    posting = _read_json(v.folder / "posting.json") or {}
+    used_ai = (meta.get("visual_sources") or {}).get("pollinations", 0) > 0
+    return _page(request, "youtube_post.html", "library", width=900, video=v.to_dict(), posting=posting,
+                 categories=youtube_posts.CATEGORIES, used_ai_images=used_ai,
+                 has_thumbnail=(v.folder / "thumbnail.jpg").exists(), has_srt=(v.folder / "captions.srt").exists(),
+                 yt=youtube.status(_host(request)), previous=youtube_posts.summary(youtube_posts.already_posted(video_id)))
+
+
+class YouTubePostIn(BaseModel):
+    title: str
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    category_id: str = "24"
+    language: str = "hi"
+    visibility: str = "public"
+    publish_at: str | None = None
+    made_for_kids: bool | None = None
+    synthetic: bool | None = None
+    thumbnail: bool = True
+    captions: bool = True
+    allow_duplicate: bool = False
+
+
+@app.post("/api/videos/{video_id}/youtube", dependencies=[Depends(same_origin)])
+def post_to_youtube(request: Request, video_id: str, body: YouTubePostIn):
+    v = _get_or_404(video_id)
+    if v.status != "done":
+        raise HTTPException(409, "The video isn't finished yet.")
+    if not youtube.status(_host(request))["connected"]:
+        raise HTTPException(400, "Connect YouTube first (Settings → YouTube).")
+    latest = youtube_posts.latest_for(video_id)
+    if latest and latest["status"] in youtube_posts.ACTIVE:
+        raise HTTPException(409, "This video is already being uploaded.")
+    if youtube_posts.already_posted(video_id) and not body.allow_duplicate:
+        raise HTTPException(409, "This video is already on YouTube. Tick 'Upload again anyway' to post a second copy.")
+    try:
+        req = youtube_posts.validate(youtube_posts.PostRequest(**body.model_dump(exclude={"allow_duplicate"})))
+    except youtube_posts.PostError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return youtube_posts.summary(youtube_posts.create(video_id, req))
+
+
+@app.get("/api/videos/{video_id}/youtube")
+def youtube_post_status(video_id: str):
+    _get_or_404(video_id)
+    return {"youtube": youtube_posts.summary(youtube_posts.latest_for(video_id))}
+
+
+@app.post("/api/youtube/posts/{post_id}/retry", dependencies=[Depends(same_origin)])
+def retry_youtube_post(post_id: int):
+    try:
+        return youtube_posts.summary(youtube_posts.retry(post_id))
+    except KeyError as e:
+        raise HTTPException(404, "Upload not found") from e
+    except youtube_posts.PostError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@app.post("/api/youtube/stats", dependencies=[Depends(same_origin)])
+def refresh_youtube_stats(force: bool = False):
+    """Called by the Library page; refreshes at most every 30 minutes unless forced."""
+    try:
+        refreshed = youtube_posts.refresh_stats(force=force)
+    except youtube.YouTubeError as e:
+        return JSONResponse({"error": str(e), "refreshed": 0}, status_code=200)
+    return {"refreshed": refreshed, "posts": {k: youtube_posts.summary(p) for k, p in youtube_posts.latest_for_all().items()}}
 
 
 @app.post("/api/videos/{video_id}/retry", dependencies=[Depends(same_origin)])

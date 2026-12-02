@@ -41,6 +41,10 @@
   .posted-toggle input { width:20px; height:20px; accent-color:var(--purple); }
   details.script summary { cursor:pointer; color:var(--muted); font-size:14px; }
   .error { color:var(--fail); white-space:pre-wrap; }
+  .yt-card { border-color:#3b2a66; }
+  .yt-head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+  .yt-stats { display:flex; gap:16px; margin-top:10px; color:var(--muted); font-size:14px; }
+  .yt-warn { color:var(--warn); font-size:13px; margin-top:8px; }
 {% endblock %}
 {% block content %}
   <div class="top">
@@ -78,6 +82,12 @@
 
   function renderActions() {
     const box = document.getElementById("actions"); box.replaceChildren();
+    if (state.status === "done") {
+      const active = state.youtube && ["queued", "uploading", "processing", "finishing"].includes(state.youtube.status);
+      const yt = el("a", { className: "btn", href: `/videos/${encodeURIComponent(VIDEO_ID)}/youtube`, textContent: "▶ Post to YouTube" });
+      if (active) { yt.removeAttribute("href"); yt.style.opacity = ".5"; yt.title = "Uploading…"; }
+      box.append(yt);
+    }
     if (state.status === "done" || state.status === "failed") {
       // Make again opens the Generate page pre-filled with this video's script and settings, ready to edit
       const edit = el("a", { className: "btn secondary", href: `/?from=${encodeURIComponent(VIDEO_ID)}`,
@@ -137,6 +147,7 @@
     if (long) left.append(side);
 
     const right = el("div", {});
+    if (state.youtube) right.append(renderYouTube(state.youtube));
     if (state.warnings && state.warnings.length) {
       right.append(el("div", { className: "card warn-box" }, el("strong", { textContent: "Check these" }),
         el("ul", {}, ...state.warnings.map((w) => el("li", { textContent: w })))));
@@ -175,6 +186,46 @@
     return el("div", { className: "layout" + (long ? " long" : "") }, left, right);
   }
 
+  const YT_LABEL = { queued: "Waiting to upload…", uploading: "Uploading", processing: "YouTube is processing the video…",
+                     finishing: "Setting thumbnail & subtitles…", failed: "Upload failed", removed: "Removed from YouTube" };
+  function renderYouTube(y) {
+    const card = el("div", { className: "card yt-card", id: "youtube" });
+    let label = YT_LABEL[y.status] || y.status;
+    if (y.status === "uploading") label = `Uploading to YouTube… ${Math.round((y.progress || 0) / 0.9 * 100)}%`;
+    if (y.status === "scheduled") label = `Scheduled for ${new Date(y.publish_at).toLocaleString()}`;
+    if (y.status === "published") label = `Live on YouTube · ${y.privacy_now || y.visibility}`;
+    const head = el("div", { className: "yt-head" }, el("strong", { textContent: "YouTube: " + label }));
+    if (y.url) head.append(el("span", {}, el("a", { href: y.url, target: "_blank", rel: "noopener noreferrer", textContent: "Watch ↗" }),
+      " · ", el("a", { href: y.studio_url, target: "_blank", rel: "noopener noreferrer", textContent: "Studio ↗" })));
+    card.append(head);
+    if (["queued", "uploading", "processing", "finishing"].includes(y.status)) {
+      card.append(el("div", { className: "progress" }, el("div", { style: `width:${Math.round((y.progress || 0) * 100)}%` })));
+    }
+    if (y.views != null && ["published", "scheduled"].includes(y.status)) {
+      card.append(el("div", { className: "yt-stats" }, el("span", { textContent: `👁 ${y.views.toLocaleString()} views` }),
+        el("span", { textContent: `👍 ${(y.likes || 0).toLocaleString()}` }), el("span", { textContent: `💬 ${(y.comments || 0).toLocaleString()}` })));
+    }
+    if (y.error) card.append(el("p", { className: "error", textContent: y.error }));
+    (y.warnings || []).forEach((w) => card.append(el("div", { className: "yt-warn", textContent: "⚠ " + w })));
+    if (y.status === "failed" || (y.warnings || []).length) {
+      const retry = el("button", { type: "button", className: "copy", style: "margin-top:10px",
+        textContent: y.youtube_id ? "↻ Retry thumbnail & subtitles" : "↻ Retry upload" });
+      retry.onclick = async () => {
+        retry.disabled = true;
+        try { await api(`/api/youtube/posts/${y.id}/retry`, { method: "POST" }); pollYouTube(); }
+        catch (e) { alert(e.message); retry.disabled = false; }
+      };
+      card.append(retry);
+    }
+    return card;
+  }
+
+  async function pollYouTube() {
+    try { state.youtube = (await (await fetch(`/api/videos/${VIDEO_ID}/youtube`)).json()).youtube; } catch { /* keep */ }
+    render();
+    if (state.youtube && ["queued", "uploading", "processing", "finishing"].includes(state.youtube.status)) setTimeout(pollYouTube, 1500);
+  }
+
   function renderFailed() {
     return el("div", { className: "card" }, el("strong", { textContent: "This video couldn't be made" }),
       el("p", { className: "error", textContent: state.error || "Unknown error" }),
@@ -205,5 +256,6 @@
   }
   render();
   if (state.status === "queued" || state.status === "running") setTimeout(poll, 800);
+  else if (state.youtube && ["queued", "uploading", "processing", "finishing"].includes(state.youtube.status)) setTimeout(pollYouTube, 800);
 </script>
 {% endblock %}

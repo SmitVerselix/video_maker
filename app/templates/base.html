@@ -55,6 +55,10 @@
   </nav>
 </div></header>
 <main>
+{% if youtube_expired and page != "settings" %}
+<div style="background:#1f1a0d; color:var(--warn); border:1px solid #5c4a1a; border-radius:12px; padding:12px 14px; margin-bottom:20px; font-size:14px">
+  Google ended the YouTube login. <a href="/settings#youtube">Reconnect YouTube</a> to post and see stats.</div>
+{% endif %}
 {% block content %}{% endblock %}
 </main>
 <script>

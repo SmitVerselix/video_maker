@@ -1,0 +1,199 @@
+{% extends "base.html" %}
+{% block title %}Post to YouTube · VOIDRUSH Video Maker{% endblock %}
+{% block style %}
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:20px; margin-bottom:16px; }
+  .grid { display:grid; grid-template-columns:200px 1fr; gap:20px; align-items:start; }
+  @media (max-width: 760px) { .grid { grid-template-columns:1fr; } }
+  .thumb { width:100%; border-radius:12px; display:block; }
+  label.h { display:block; font-weight:700; margin:0 0 8px; }
+  .field { margin-bottom:20px; }
+  .count { float:right; font-weight:400; font-size:12px; color:var(--muted); }
+  .count.over { color:var(--fail); }
+  input[type=text], textarea, select, input[type=datetime-local] { width:100%; }
+  textarea { resize:vertical; line-height:1.5; }
+  .choices { display:grid; gap:8px; }
+  .choice { display:flex; gap:10px; align-items:flex-start; background:var(--field); border:1px solid var(--line);
+            border-radius:10px; padding:10px 12px; cursor:pointer; }
+  .choice:has(input:checked) { border-color:var(--purple); }
+  .choice input { margin-top:3px; accent-color:var(--purple); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .row .choice { flex:1; min-width:140px; }
+  .hint { font-size:13px; color:var(--muted); margin-top:6px; }
+  .must { color:var(--warn); font-size:12px; font-weight:700; margin-left:6px; }
+  .toggles label { display:flex; gap:8px; align-items:center; margin-bottom:8px; cursor:pointer; }
+  .toggles input { width:18px; height:18px; accent-color:var(--purple); }
+  .banner { border-radius:12px; padding:12px 14px; font-size:14px; margin-bottom:16px; }
+  .banner.warnb { background:#1f1a0d; color:var(--warn); border:1px solid #5c4a1a; }
+  .banner.badb { background:#3a1820; color:var(--fail); }
+  .go { display:flex; gap:14px; align-items:center; }
+  .go button { padding:14px 26px; font-size:16px; }
+  #msg.FAIL { color:var(--fail); }
+  fieldset { border:0; padding:0; margin:0; }
+  fieldset:disabled { opacity:.55; }
+{% endblock %}
+{% block content %}
+  <p style="margin:0 0 6px"><a href="/videos/{{ video.id }}">← Back to the video</a></p>
+  <h1>Post to YouTube</h1>
+  <p class="tag">{{ video.title }} · {{ "Long video 16:9" if video.format == "long" else "Short 9:16" }}</p>
+
+  {% if not yt.connected %}
+  <div class="banner badb">YouTube isn't connected{% if yt.expired %} (the login expired){% endif %}.
+    <a href="/settings#youtube">Connect it in Settings</a>, then come back. Setup guide: docs/youtube-setup.md.</div>
+  {% elif yt.channel %}
+  <p class="muted" style="margin-top:-18px">Posting to <b>{{ yt.channel.title }}</b>{% if yt.channel.handle %} ({{ yt.channel.handle }}){% endif %}</p>
+  {% endif %}
+  {% if previous %}
+  <div class="banner warnb">This video is already on YouTube: <a href="{{ previous.url }}" target="_blank" rel="noopener noreferrer">{{ previous.url }}</a>.
+    Uploading again creates a second copy.
+    <label style="display:block; margin-top:8px"><input type="checkbox" id="dup"> Upload again anyway</label></div>
+  {% endif %}
+
+  <form id="form" autocomplete="off">
+  <fieldset {{ "disabled" if not yt.connected }}>
+    <div class="card grid">
+      <div>
+        {% if has_thumbnail %}<img class="thumb" src="/media/{{ video.id }}/thumbnail.jpg" alt="Thumbnail">{% endif %}
+      </div>
+      <div>
+        <div class="field">
+          <label class="h">Title <span class="count" id="title-count"></span></label>
+          <div class="choices" id="titles">
+            {% for t in posting.titles or [] %}
+            <label class="choice"><input type="radio" name="title-choice" value="{{ t }}" {{ "checked" if loop.first }}><span>{{ t }}</span></label>
+            {% endfor %}
+          </div>
+          <input type="text" id="title" maxlength="150" value="{{ (posting.titles or [video.title])[0] }}" style="margin-top:8px"
+                 placeholder="Or write your own title">
+        </div>
+        <div class="field">
+          <label class="h" for="description">Description <span class="count" id="desc-count"></span></label>
+          <textarea id="description" rows="9">{{ posting.description or "" }}</textarea>
+        </div>
+        <div class="field">
+          <label class="h" for="tags">Tags <span class="count" id="tags-count"></span></label>
+          <textarea id="tags" rows="2" placeholder="comma, separated, tags">{{ posting.tags_text or "" }}</textarea>
+        </div>
+        <div class="field">
+          <label class="h" for="category">Category</label>
+          <select id="category">
+            {% for id, name in categories.items() %}<option value="{{ id }}" {{ "selected" if id == "24" }}>{{ name }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="field">
+        <label class="h">When</label>
+        <div class="row">
+          <label class="choice"><input type="radio" name="when" value="now" checked><span><b>Post now</b></span></label>
+          <label class="choice"><input type="radio" name="when" value="schedule"><span><b>Schedule</b><br><span class="hint">YouTube publishes it at that time, even if this computer is off</span></span></label>
+        </div>
+        <div id="schedule-box" hidden style="margin-top:10px">
+          <input type="datetime-local" id="publish-at">
+          <div class="hint" id="tz"></div>
+        </div>
+      </div>
+      <div class="field" id="visibility-box">
+        <label class="h">Visibility</label>
+        <div class="row">
+          <label class="choice"><input type="radio" name="visibility" value="public" checked><span>Public</span></label>
+          <label class="choice"><input type="radio" name="visibility" value="unlisted"><span>Unlisted</span></label>
+          <label class="choice"><input type="radio" name="visibility" value="private"><span>Private</span></label>
+        </div>
+      </div>
+      <div class="field">
+        <label class="h">Made for kids? <span class="must">choose one</span></label>
+        <div class="row">
+          <label class="choice"><input type="radio" name="kids" value="no"><span>No, it's not made for kids</span></label>
+          <label class="choice"><input type="radio" name="kids" value="yes"><span>Yes, it's made for kids</span></label>
+        </div>
+        <div class="hint">VOIDRUSH videos about creators and internet culture are usually not made for kids.</div>
+      </div>
+      <div class="field">
+        <label class="h">Altered or synthetic content (AI disclosure)? <span class="must">choose one</span></label>
+        <div class="row">
+          <label class="choice"><input type="radio" name="ai" value="no"><span>No</span></label>
+          <label class="choice"><input type="radio" name="ai" value="yes"><span>Yes</span></label>
+        </div>
+        <div class="hint">{% if used_ai_images %}This video uses AI-generated images: <b>Yes</b> is advised.
+          {% else %}No AI images here: the narrator voice, free photos and code-made graphics and music usually mean <b>No</b>. Choose Yes if it shows realistic AI footage of real people, places or events.{% endif %}</div>
+      </div>
+      <div class="toggles">
+        {% if has_thumbnail %}<label><input type="checkbox" id="opt-thumbnail" checked> Upload the custom thumbnail (needs a verified channel)</label>{% endif %}
+        {% if has_srt %}<label><input type="checkbox" id="opt-captions" checked> Upload subtitles (captions.srt, Hindi)</label>{% endif %}
+      </div>
+    </div>
+
+    <div class="go">
+      <button type="submit" id="go">Upload to YouTube</button>
+      <span id="msg" class="hint"></span>
+    </div>
+  </fieldset>
+  </form>
+{% endblock %}
+{% block script %}
+<script>
+  const VIDEO_ID = {{ video.id | tojson }};
+  const $ = (id) => document.getElementById(id);
+  const form = $("form"), title = $("title");
+
+  function counters() {
+    const t = title.value.trim().length;
+    $("title-count").textContent = `${t}/100`; $("title-count").className = "count" + (t > 100 ? " over" : "");
+    const d = new TextEncoder().encode($("description").value).length;
+    $("desc-count").textContent = `${d}/5000 bytes`; $("desc-count").className = "count" + (d > 5000 ? " over" : "");
+    const tags = $("tags").value.split(",").map((x) => x.trim()).filter(Boolean);
+    const used = tags.reduce((n, x) => n + x.length + (x.includes(" ") ? 2 : 0), 0) + Math.max(0, tags.length - 1);
+    $("tags-count").textContent = `${used}/500`; $("tags-count").className = "count" + (used > 500 ? " over" : "");
+  }
+  form.querySelectorAll('input[name="title-choice"]').forEach((r) => r.addEventListener("change", () => { title.value = r.value; counters(); }));
+  title.addEventListener("input", () => {
+    form.querySelectorAll('input[name="title-choice"]').forEach((r) => (r.checked = r.value === title.value));
+    counters();
+  });
+  ["description", "tags"].forEach((id) => $(id).addEventListener("input", counters));
+
+  // Schedule: the picker uses this computer's timezone; YouTube gets UTC.
+  $("tz").textContent = `Time zone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}. At this time the video becomes Public.`;
+  const pad = (n) => String(n).padStart(2, "0");
+  const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  $("publish-at").min = local(new Date(Date.now() + 5 * 60000));
+  form.querySelectorAll('input[name="when"]').forEach((r) => r.addEventListener("change", () => {
+    const scheduled = form.querySelector('input[name="when"]:checked').value === "schedule";
+    $("schedule-box").hidden = !scheduled;
+    $("visibility-box").hidden = scheduled;  // scheduled videos go public at the chosen time
+    $("go").textContent = scheduled ? "Schedule on YouTube" : "Upload to YouTube";
+  }));
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const msg = $("msg"), go = $("go");
+    const pick = (name) => (form.querySelector(`input[name="${name}"]:checked`) || {}).value;
+    const scheduled = pick("when") === "schedule";
+    let publish_at = null;
+    if (scheduled) {
+      if (!$("publish-at").value) { msg.textContent = "Pick a date and time."; msg.className = "FAIL"; return; }
+      publish_at = new Date($("publish-at").value).toISOString();
+    }
+    if (!pick("kids")) { msg.textContent = "Choose whether it's made for kids."; msg.className = "FAIL"; return; }
+    if (!pick("ai")) { msg.textContent = "Choose the AI disclosure answer."; msg.className = "FAIL"; return; }
+    const body = {
+      title: title.value, description: $("description").value,
+      tags: $("tags").value.split(",").map((x) => x.trim()).filter(Boolean),
+      category_id: $("category").value, language: "hi",
+      visibility: pick("visibility") || "public", publish_at,
+      made_for_kids: pick("kids") === "yes", synthetic: pick("ai") === "yes",
+      thumbnail: $("opt-thumbnail") ? $("opt-thumbnail").checked : false,
+      captions: $("opt-captions") ? $("opt-captions").checked : false,
+      allow_duplicate: $("dup") ? $("dup").checked : false,
+    };
+    go.disabled = true; msg.className = "hint"; msg.textContent = "Starting…";
+    try {
+      await api(`/api/videos/${VIDEO_ID}/youtube`, { method: "POST", json: body });
+      location.href = `/videos/${VIDEO_ID}#youtube`;
+    } catch (err) { msg.textContent = "✗ " + err.message; msg.className = "FAIL"; go.disabled = false; }
+  });
+  counters();
+</script>
+{% endblock %}

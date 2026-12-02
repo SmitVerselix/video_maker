@@ -16,6 +16,19 @@
   #msg { font-size:14px; }
   #results { margin-top:16px; }
   .note { color:var(--muted); font-size:13px; margin-top:24px; }
+  h2 { font-size:19px; margin:44px 0 4px; }
+  .yt { padding:20px; display:grid; gap:18px; }
+  .yt-step { display:grid; gap:8px; }
+  .yt-step strong { font-size:15px; }
+  .yt-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .yt code { background:var(--field); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:13px; word-break:break-all; }
+  .yt .ok { color:var(--ok); } .yt .bad { color:var(--fail); } .yt .warnline { color:var(--warn); }
+  .channel { display:flex; gap:14px; align-items:center; background:var(--field); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .channel img { width:56px; height:56px; border-radius:50%; background:var(--line); }
+  .channel .name { font-weight:700; font-size:16px; }
+  .banner { border-radius:12px; padding:12px 14px; font-size:14px; }
+  .banner.good { background:#163322; color:var(--ok); } .banner.badb { background:#3a1820; color:var(--fail); }
+  .banner.warnb { background:#1f1a0d; color:var(--warn); border:1px solid #5c4a1a; }
 {% endblock %}
 {% block content %}
   <h1>Settings</h1>
@@ -63,6 +76,12 @@
   <div class="panel" id="results" hidden></div>
 
   <p class="note">Keys stay on this computer. They are never shown in full here and never committed to git.</p>
+
+  <h2 id="youtube">YouTube</h2>
+  <p class="tag" style="margin-bottom:16px">Connect your channel to post and schedule videos from the dashboard.</p>
+  {% if yt_message == "connected" %}<div class="banner good" style="margin-bottom:12px">✓ YouTube connected.</div>{% endif %}
+  {% if yt_error %}<div class="banner badb" style="margin-bottom:12px">✗ {{ yt_error }}</div>{% endif %}
+  <div class="panel yt" id="yt"></div>
 {% endblock %}
 {% block script %}
 <script>
@@ -149,5 +168,78 @@
       say("✗ " + err.message, "FAIL");
     } finally { btn.disabled = false; }
   });
+</script>
+<script>
+  // ---------- YouTube ----------
+  let yt = {{ youtube | tojson }};
+  const ytEl = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
+
+  function ytButton(text, cls, onclick) {
+    const b = ytEl("button", { type: "button", className: cls, textContent: text });
+    b.onclick = async () => { b.disabled = true; try { await onclick(); } catch (e) { alert(e.message); } finally { b.disabled = false; } };
+    return b;
+  }
+
+  function renderYouTube() {
+    const box = document.getElementById("yt"); box.replaceChildren();
+    // Step 1: credentials file
+    const step1 = ytEl("div", { className: "yt-step" }, ytEl("strong", { textContent: "1. Google OAuth client (Web application)" }));
+    const file = ytEl("input", { type: "file", accept: ".json,application/json", hidden: true });
+    file.onchange = async () => {
+      if (!file.files[0]) return;
+      const data = new FormData(); data.append("file", file.files[0]); file.value = "";
+      try { yt = await api("/api/youtube/client", { method: "POST", body: data }); renderYouTube(); }
+      catch (e) { alert(e.message); }
+    };
+    if (yt.client) {
+      step1.append(ytEl("div", { className: "ok", textContent: `✓ Client uploaded (${yt.client.client_id_hint}${yt.client.project_id ? ", project " + yt.client.project_id : ""})` }));
+    } else {
+      step1.append(ytEl("div", { className: "muted", textContent: "Google Cloud Console → APIs & Services → Credentials → your Web application OAuth client → Download JSON." }));
+    }
+    const uri = ytEl("code", { textContent: yt.redirect_uri });
+    const copy = ytEl("button", { type: "button", className: "secondary small", textContent: "Copy" });
+    copy.onclick = () => copyText(copy, yt.redirect_uri);
+    step1.append(ytEl("div", { className: "muted", textContent: "In that client, add this exact Authorized redirect URI:" }), ytEl("div", { className: "yt-row" }, uri, copy));
+    if (yt.client && !yt.client.redirect_ok) {
+      step1.append(ytEl("div", { className: "warnline", textContent: "⚠ This redirect URI isn't in the uploaded file yet. Add it in Google Cloud, save, then download and upload the JSON again (or just try Connect: it works if Google has it)." }));
+    }
+    step1.append(ytEl("div", { className: "yt-row" },
+      ytButton(yt.client ? "Replace file" : "Upload client JSON", yt.client ? "secondary small" : "small", async () => file.click()),
+      yt.client ? ytButton("Remove", "danger small", async () => {
+        if (!confirm("Remove the Google client file and disconnect YouTube?")) return;
+        yt = await api("/api/youtube/client", { method: "DELETE" }); renderYouTube();
+      }) : null), file);
+    box.append(step1);
+
+    // Step 2: connect
+    const step2 = ytEl("div", { className: "yt-step" }, ytEl("strong", { textContent: "2. Connect your channel" }));
+    if (yt.expired) {
+      step2.append(ytEl("div", { className: "banner warnb", textContent: "Google ended the YouTube login. This happens every 7 days while your Google app is in 'Testing' mode. Click Reconnect, and switch the app to 'In production' in Google Cloud to stop it." }));
+    }
+    if (yt.connected && yt.channel) {
+      const c = yt.channel;
+      const subs = c.subscribers == null ? "subscribers hidden" : `${c.subscribers.toLocaleString()} subscribers`;
+      step2.append(ytEl("div", { className: "channel" },
+        ytEl("img", { src: c.thumbnail || "", alt: "", referrerPolicy: "no-referrer" }),
+        ytEl("div", {}, ytEl("div", { className: "name", textContent: c.title }),
+          ytEl("div", { className: "muted", textContent: `${c.handle ? c.handle + " · " : ""}${subs} · ${c.videos} videos` }),
+          ytEl("a", { href: `https://www.youtube.com/channel/${encodeURIComponent(c.id)}`, target: "_blank", rel: "noopener noreferrer", textContent: "Open channel ↗" }))));
+      step2.append(ytEl("div", { className: "yt-row" },
+        ytButton("Refresh", "secondary small", async () => {
+          try { yt = await api("/api/youtube/refresh", { method: "POST" }); } catch (e) { alert(e.message); }
+          renderYouTube();
+        }),
+        ytButton("Disconnect", "danger small", async () => {
+          if (!confirm("Disconnect YouTube? You can connect again any time.")) return;
+          yt = await api("/api/youtube/disconnect", { method: "POST" }); renderYouTube();
+        })));
+    } else {
+      const go = ytEl("a", { className: "btn", href: "/youtube/connect", textContent: yt.expired ? "Reconnect YouTube" : "Connect YouTube" });
+      if (!yt.client) { go.removeAttribute("href"); go.style.opacity = ".5"; go.title = "Upload the client JSON first"; }
+      step2.append(ytEl("div", { className: "muted", textContent: "Sign in with the Google account that owns VOIDRUSH and allow both YouTube permissions." }), ytEl("div", {}, go));
+    }
+    box.append(step2);
+  }
+  renderYouTube();
 </script>
 {% endblock %}

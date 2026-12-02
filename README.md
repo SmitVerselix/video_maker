@@ -92,6 +92,18 @@ Without keys everything still works: visuals are planned offline using free phot
 
 `python scripts/preview_graphics.py` writes a preview of all motion-graphic templates to `output/checks/graphics.png`.
 
+## Post & schedule on YouTube
+
+1. Create a Google OAuth client once: follow [docs/youtube-setup.md](docs/youtube-setup.md) (5–10 minutes, free).
+2. **Settings → YouTube**: upload the client JSON, click **Connect YouTube**, and your channel appears.
+3. On a finished video click **▶ Post to YouTube**: pick or edit the title, description and tags, choose **Post now**
+   (Public / Unlisted / Private) or **Schedule** (your computer's timezone; YouTube publishes it even if this computer
+   is off), answer *Made for kids* and *AI disclosure*, and upload. The thumbnail and (for long videos) Hindi subtitles
+   are added automatically.
+4. The video page and Library show the upload progress, the YouTube link, *Scheduled for …* / *Live*, and views,
+   likes and comments. If a step fails (e.g. thumbnail on an unverified channel), **Retry** continues without
+   uploading the video again.
+
 ## Getting relevant visuals
 
 - **Real photos of the creators** in your script are added automatically when a free (CC0 / public-domain) photo exists on Wikimedia Commons, e.g. PewDiePie, Kai Cenat, IShowSpeed, Sidemen. Each photo is used at most twice per video. No credit line is needed.
