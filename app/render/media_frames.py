@@ -30,7 +30,8 @@ def video_thumbnail(path: Path, at: float = 1.0) -> Path:
 class ClipReader:
     """Decode a video clip with FFmpeg, scaled and cropped to fill ``size``, looping if it is too short."""
 
-    def __init__(self, path: Path, size: tuple[int, int], fps: int, duration: float):
+    def __init__(self, path: Path, size: tuple[int, int], fps: int, duration: float, start_at: float = 0.0):
+        """``start_at``: seconds into the scene to begin from (a render segment may start mid-scene)."""
         self.size = size
         self.frame_bytes = size[0] * size[1] * 3
         w, h = size
@@ -40,9 +41,13 @@ class ClipReader:
             clip_len = 0.0
         # Skip a little of the start (stock clips often open on a static or fading frame)
         offset = min(1.0, clip_len * 0.1) if clip_len > duration + 1.0 else 0.0
+        seek = offset + max(0.0, start_at)
+        if clip_len > 0:
+            seek %= clip_len  # the clip loops when the scene is longer than it
+        remaining = max(0.5, duration - start_at)
         vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={fps}"
-        cmd = [ffmpeg_exe(), "-loglevel", "error", "-stream_loop", "-1", "-ss", f"{offset:.2f}", "-i", str(path),
-               "-t", f"{duration + 1.0:.2f}", "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+        cmd = [ffmpeg_exe(), "-loglevel", "error", "-stream_loop", "-1", "-ss", f"{seek:.3f}", "-i", str(path),
+               "-t", f"{remaining + 1.0:.2f}", "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.frame_bytes * 2)
         self.last: Image.Image | None = None
 

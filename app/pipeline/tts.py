@@ -7,6 +7,7 @@ module. Swapping engines later only touches this file.
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -54,5 +55,23 @@ async def synthesize_async(
     return words
 
 
-def synthesize(text: str, out_path: str | Path, voice: str = DEFAULT_VOICE, rate: str = "+0%") -> list[Word]:
-    return asyncio.run(synthesize_async(text, out_path, voice, rate))
+class VoiceError(RuntimeError):
+    """The free voice service failed even after retries."""
+
+
+def synthesize(text: str, out_path: str | Path, voice: str = DEFAULT_VOICE, rate: str = "+0%",
+               attempts: int = 3) -> list[Word]:
+    """Like ``synthesize_async``, retrying the free service on network hiccups (2 s, then 6 s apart)."""
+    last: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            words = asyncio.run(synthesize_async(text, out_path, voice, rate))
+            if words:
+                return words
+            last = RuntimeError("no word timings returned")
+        except Exception as e:  # noqa: BLE001 - edge-tts raises many network error types
+            last = e
+        if attempt + 1 < attempts:
+            time.sleep(2 + 4 * attempt)
+    raise VoiceError(f"The Edge TTS voice service failed {attempts} times ({type(last).__name__}: {last}). "
+                     "Check your internet connection and try again.") from last

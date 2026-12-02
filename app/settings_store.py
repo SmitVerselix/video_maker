@@ -50,6 +50,9 @@ FIELDS: list[SettingField] = [
                  placeholder="automatic", pattern=r"[A-Za-z0-9._\-]{0,80}"),
     SettingField("AI_IMAGES_PER_VIDEO", "AI images per video", "number",
                  "0 or blank = off (default without a Pollinations key). Without a key keep it at 2 or less.", placeholder="automatic"),
+    SettingField("RENDER_WORKERS", "Render speed (parallel workers)", "number",
+                 "How many CPU cores render at once. Blank = automatic (about one per core, max 6). "
+                 "Use 1 if the computer gets too hot or slow while rendering.", placeholder="automatic"),
     SettingField("DEFAULT_VOICE", "Default voice", "select", "Can still be changed per video.",
                  options=VOICES),
     SettingField("DEFAULT_CAPTION_SCRIPT", "Default caption style", "select", "Can still be changed per video.",
@@ -80,6 +83,7 @@ def describe() -> list[dict]:
         "GEMINI_MODEL": s.gemini_model, "DEFAULT_VOICE": s.default_voice,
         "DEFAULT_CAPTION_SCRIPT": s.default_caption_script, "DEFAULT_POST_LANGUAGE": s.default_post_language,
         "AI_IMAGES_PER_VIDEO": file_values.get("AI_IMAGES_PER_VIDEO", ""),
+        "RENDER_WORKERS": file_values.get("RENDER_WORKERS", ""),
     }
     out = []
     for f in FIELDS:

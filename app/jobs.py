@@ -77,9 +77,19 @@ def retry(video_id: str) -> str:
 
 
 def _friendly(e: Exception) -> str:
+    """Turn an exception into a message a non-programmer can act on."""
+    import errno
+
     text = str(e) or type(e).__name__
-    if "Edge TTS" in text or "edge" in type(e).__module__.lower():
+    name = type(e).__name__
+    if name == "DiskSpaceError" or getattr(e, "errno", None) == errno.ENOSPC or "No space left" in text:
+        return text if name == "DiskSpaceError" else "Your disk is full. Delete old videos in the Library or free up space, then click Try again."
+    if name == "VoiceError" or "Edge TTS" in text or "edge" in type(e).__module__.lower():
         return f"The voice service didn't respond (check your internet connection). Details: {text[:300]}"
+    if "FFmpeg" in text:
+        return f"Encoding the video failed. Click Try again; if it keeps failing, run the health check on the Status page. Details: {text[:300]}"
+    if isinstance(e, MemoryError):
+        return "The computer ran out of memory. Close other apps (or set Render speed to 1 in Settings) and try again."
     return text[:500]
 
 

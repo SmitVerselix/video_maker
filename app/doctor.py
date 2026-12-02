@@ -60,6 +60,17 @@ def _hindi_shaping() -> Check:
         return Check("Hindi text shaping", False, str(e))
 
 
+def _disk() -> Check:
+    import shutil
+
+    from app.config import OUTPUT_DIR
+
+    target = OUTPUT_DIR if OUTPUT_DIR.exists() else OUTPUT_DIR.parent
+    free = shutil.disk_usage(target).free / 1e9
+    return Check("Free disk space", free >= 5, f"{free:.0f} GB free" + ("" if free >= 5 else
+                 " (long videos need a few GB while rendering)"), required=False)
+
+
 def _env_file() -> Check:
     return Check(".env file", ENV_FILE.is_file(), str(ENV_FILE) if ENV_FILE.is_file() else "missing (run setup)", required=False)
 
@@ -115,7 +126,7 @@ def _edge_tts() -> Check:
 
 
 def run_checks(online: bool = False) -> list[Check]:
-    checks = [_python(), _ffmpeg(), _fonts(), _hindi_shaping(), _env_file(), *_api_keys()]
+    checks = [_python(), _ffmpeg(), _fonts(), _hindi_shaping(), _disk(), _env_file(), *_api_keys()]
     if online:
         checks.append(_edge_tts())
         checks.extend(online_service_checks())

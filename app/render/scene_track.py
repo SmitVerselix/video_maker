@@ -91,11 +91,11 @@ class SceneTrack:
                 out += [(scene.start + t, kind) for t, kind in self._card(scene).events() if t < scene.duration]
         return out
 
-    def _open(self, i: int):
+    def _open(self, i: int, t_local: float = 0.0):
         scene = self.scenes[i]
         asset = self.assets[scene.id]
         if asset.kind == "video" and asset.path:
-            return ClipReader(Path(asset.path), self.size, self.fps, scene.duration)
+            return ClipReader(Path(asset.path), self.size, self.fps, scene.duration, start_at=t_local)
         if asset.kind == "image" and asset.path:
             try:
                 return photo_source(Path(asset.path), self.size, scene.duration, seed=scene.id,
@@ -105,13 +105,13 @@ class SceneTrack:
         return self._card(scene)
 
     def frame(self, t: float) -> Image.Image:
-        i = self._index if self._index >= 0 else 0
+        i = self._index if self._index >= 0 and t >= self.scenes[self._index].start else 0
         while i + 1 < len(self.scenes) and t >= self.scenes[i + 1].start:
             i += 1
         if i != self._index:
             self.close()
             self._index = i
-            self._source = self._open(i)
+            self._source = self._open(i, max(0.0, t - self.scenes[i].start))
         scene = self.scenes[i]
         frame = self._source.frame(t - scene.start)
         if self.assets[scene.id].kind != "graphic":

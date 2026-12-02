@@ -2,13 +2,13 @@
 
 Paste a Hindi voiceover script → get a finished YouTube Short (or long video) plus the title, description, hashtags, tags, pinned comment, thumbnail and Instagram caption to post it with. Runs locally, free services only. See [PLAN.md](PLAN.md) for the full design.
 
-**Status:** Phases 1–7 done. A script becomes a 1080×1920 Short or a 1920×1080 long video: Hindi voiceover, scenes with free photos, animated motion graphics and your own media (planned by Gemini), word-by-word highlighted captions (Devanagari or Roman Hinglish), original background music and sound effects made in code, VOIDRUSH branding (intro, end card, watermark, progress bar), plus a posting kit: 3 titles, description, hashtags, tags, pinned comment, Instagram caption, thumbnail and a YouTube Studio checklist.
+**Status:** All 8 phases done. A script becomes a 1080×1920 Short or a 1920×1080 long video: Hindi voiceover, scenes with free photos, animated motion graphics and your own media (planned by Gemini), word-by-word highlighted captions (Devanagari or Roman Hinglish), original background music and sound effects made in code, VOIDRUSH branding (intro, end card, watermark, progress bar), plus a posting kit: 3 titles, description, hashtags, tags, pinned comment, Instagram caption, thumbnail and a YouTube Studio checklist.
 
 ## Make a Short
 
 Run `./run.sh` (Windows: `run.bat`). The app opens at http://127.0.0.1:8000:
 
-1. **Generate**: choose **Short (9:16)** or **Long video (16:9)**, paste the script, pick voice, caption style (हिंदी / Hinglish) and title language, optionally add your own clips or images, then click **Generate video**. Progress updates live (a Short takes about 2 minutes; a long video about twice its own length).
+1. **Generate**: choose **Short (9:16)** or **Long video (16:9)**, paste the script, pick voice, caption style (हिंदी / Hinglish) and title language, optionally add your own clips or images, then click **Generate video**. Progress updates live. Rendering uses several CPU cores at once (see *Speed* below).
 2. The **video page** opens with the player, **⬇ Video** / **⬇ Thumbnail** downloads, every posting field with a **Copy** button, and the YouTube Studio checklist. Tick **I've posted this on YouTube** when done.
 3. **Library**: every video with its thumbnail. Filter by *Not posted* / *Posted*, search titles, **Make again** or **Delete**.
 4. **Settings**: API keys and defaults (voice, caption style, title language).
@@ -91,3 +91,27 @@ Without keys everything still works: visuals are planned offline using free phot
 `assets/fonts/` bundles **Poppins** (Latin + Devanagari) under the SIL Open Font License ([OFL-Poppins.txt](assets/fonts/OFL-Poppins.txt)) and Google's **Material Icons** under Apache 2.0 ([LICENSE-MaterialIcons.txt](assets/fonts/LICENSE-MaterialIcons.txt)).
 
 `python scripts/preview_graphics.py` writes a preview of all motion-graphic templates to `output/checks/graphics.png`.
+
+## Speed
+
+Frames are drawn in several processes at once (about one per CPU core, max 6) and joined without re-encoding. Set **Render speed** on the Settings page to choose the number yourself; `1` turns it off (useful if the computer gets hot). If the parallel path ever fails, the video is rendered in a single process instead.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| "The voice service didn't respond" | Edge TTS needs internet. It retries 3 times automatically; check your connection and click **Try again**. |
+| "Only N GB free on this disk" | Delete old videos from the **Library** (each Short is ~10 MB, long videos more) or free up space. |
+| Visuals look generic / titles written offline | Add or test your Gemini key on **Settings → Test keys**. |
+| Hindi text looks broken | Run `.venv/bin/python scripts/check_hindi_text.py` and open `output/checks/hindi_text.png`. The green rows must look right. |
+| Anything else | **Status** page → *Test online services*, or `.venv/bin/python -m app.doctor --online`. |
+
+## Development
+
+```bash
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m pytest                          # offline tests
+.venv/bin/python -m pytest -m online -o addopts=""  # tests that call Edge TTS
+```
+
+`.github/workflows/ci.yml` runs the setup script and the offline tests on Windows, macOS and Linux on every push to GitHub.

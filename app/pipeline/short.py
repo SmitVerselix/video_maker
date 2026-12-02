@@ -18,19 +18,17 @@ from app.brand import theme
 from app.config import OUTPUT_DIR, get_settings
 from app.media import media_duration
 from app.pipeline.align import CaptionWord, align, clean_script
-from app.pipeline.captions import CaptionRenderer, group_words
-from app.pipeline.subtitles import SubtitleRenderer, group_subtitles, write_srt
 from app.pipeline.planner import ScenePlan, allowed_visuals, plan_scenes
 from app.pipeline.posting import LANGUAGES, PostingKit, make_posting_kit, to_markdown
 from app.pipeline.scenes import split_scenes
+from app.pipeline.subtitles import group_subtitles, write_srt
 from app.pipeline.transliterate import to_roman
 from app.pipeline.tts import synthesize
 from app.pipeline.visuals import SceneAsset, VisualResolver
-from app.render.background import MotionBackdrop
-from app.render.branding import IntroSting, OutroCTA, ProgressBar, Watermark
+from app.render.parallel import render_plan
+from app.render.plan import RenderPlan
 from app.render.scene_track import SceneTrack
 from app.render.thumbnail import make_thumbnail
-from app.render.writer import render_video
 from app.services.gemini import Gemini
 
 log = logging.getLogger(__name__)
@@ -133,6 +131,7 @@ def make_short(
     gemini = gemini if gemini is not None else Gemini.from_settings()
     folder = out_dir or OUTPUT_DIR / "videos" / datetime.now().strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True, exist_ok=True)
+    check_disk_space(folder, video_format)
     user_stage = on_stage or (lambda name, p: None)
     started = time.monotonic()
     timings: dict[str, float] = {}
@@ -245,40 +244,16 @@ def make_short(
     kit_thread = threading.Thread(target=build_posting_kit, name="posting-kit", daemon=True)
     kit_thread.start()
 
-    # 7. Render: intro → scenes + captions → outro, with watermark and progress bar
+    # 7. Render: intro → scenes + captions → outro, with watermark and progress bar (in parallel)
     if long_form:  # classic bottom subtitles + an .srt file for YouTube
-        cues = group_subtitles(caption_words, size[0])
-        write_srt(folder / "captions.srt", cues, offset=intro_len)
-        captions = SubtitleRenderer(cues, size)
-    else:
-        captions = CaptionRenderer(group_words(caption_words), size)
-    backdrop = MotionBackdrop(size)
-    intro = IntroSting(size, backdrop, intro_len) if intro_len else None
-    outro = OutroCTA(size, backdrop, outro_len) if outro_len else None
-    watermark = Watermark(size) if options.watermark else None
-    progress = ProgressBar(size, total) if options.progress_bar else None
-
-    def draw(t: float):
-        tc = t - intro_len
-        if intro and t < intro_len:
-            frame = intro.frame(t)
-        elif outro and tc >= duration:
-            frame = outro.frame(tc - duration)
-        else:
-            frame = track.frame(tc)
-            captions.draw(frame, tc)
-            if watermark:
-                watermark.draw(frame)
-        if progress:
-            progress.draw(frame, t)
-        return frame
-
+        write_srt(folder / "captions.srt", group_subtitles(caption_words, size[0]), offset=intro_len)
+    track.close()  # its cards were only needed for sound-effect timing; workers build their own
+    plan = RenderPlan(size=size, fps=fps, intro_len=intro_len, duration=duration, outro_len=outro_len,
+                      long_form=long_form, scenes=scenes, assets=assets, caption_words=caption_words,
+                      watermark=options.watermark, progress_bar=options.progress_bar)
     stage("render", _P["render"])
-    try:
-        video = render_video(folder / "video.mp4", size, fps, total, draw, audio_path=audio_path,
-                             progress=lambda p: stage("render", _P["render"] + (1 - _P["render"]) * p))
-    finally:
-        track.close()
+    video = render_plan(plan, folder / "video.mp4", audio_path,
+                        progress=lambda p: stage("render", _P["render"] + (1 - _P["render"]) * p))
     audio_path.unlink(missing_ok=True)  # ~11 MB per minute; the audio now lives in video.mp4
     kit_thread.join(timeout=180)
     if "error" in kit_box or "kit" not in kit_box:
@@ -302,6 +277,24 @@ def make_short(
         "created": datetime.now().isoformat(timespec="seconds"),
     })
     return result
+
+
+MIN_FREE_GB = {"short": 1.0, "long": 3.0}
+
+
+class DiskSpaceError(OSError):
+    pass
+
+
+def check_disk_space(folder: Path, video_format: str = "short") -> None:
+    """Fail early with a clear message instead of halfway through a render."""
+    import shutil
+
+    free_gb = shutil.disk_usage(folder).free / 1e9
+    need = MIN_FREE_GB.get(video_format, 1.0)
+    if free_gb < need:
+        raise DiskSpaceError(f"Only {free_gb:.1f} GB free on this disk; a {video_format} video needs about "
+                             f"{need:.0f} GB while it's being made. Delete old videos in the Library or free up space.")
 
 
 def chapter_segments(scenes, plans: list[ScenePlan], intro_len: float,
