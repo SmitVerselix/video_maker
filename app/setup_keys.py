@@ -12,7 +12,7 @@ import sys
 from app import config
 from app.settings_store import BY_NAME, SettingsError, ensure_env_file, save
 
-ASK = ["GEMINI_API_KEY", "PEXELS_API_KEY", "PIXABAY_API_KEY"]
+ASK = ["GEMINI_API_KEY"]  # stock keys are optional; add them on the Settings page
 
 
 def main() -> None:

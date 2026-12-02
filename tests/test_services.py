@@ -16,43 +16,93 @@ def client(handler):
 
 # ---------- Gemini ----------
 
-def test_gemini_picks_newest_stable_flash_and_parses_json():
-    seen = {}
+MODELS = {"models": [
+    {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-3.9-flash-preview", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-3.8-flash-tts", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-flash-latest", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-9.0-flash", "supportedGenerationMethods": ["embedContent"]},
+]}
+OK_ANSWER = {"candidates": [{"content": {"parts": [{"text": "x", "thought": True}, {"text": '```json\n{"ok": true}\n```'}]}}]}
+
+
+def gemini_server(behaviour):
+    """behaviour: model -> 'ok' | 'timeout' | 503 | 404"""
+    calls = []
 
     def handler(req: httpx.Request):
         assert req.headers["x-goog-api-key"] == "k"
         if req.url.path.endswith("/models"):
-            return httpx.Response(200, json={"models": [
-                {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
-                {"name": "models/gemini-3.0-flash", "supportedGenerationMethods": ["generateContent"]},
-                {"name": "models/gemini-3.5-flash-preview", "supportedGenerationMethods": ["generateContent"]},
-                {"name": "models/gemini-9.0-flash", "supportedGenerationMethods": ["embedContent"]},
-            ]})
-        seen["path"] = req.url.path
-        seen["body"] = json.loads(req.content)
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [
-            {"text": "thinking...", "thought": True}, {"text": '```json\n{"ok": true}\n```'}]}}]})
+            return httpx.Response(200, json=MODELS)
+        model = req.url.path.split("/models/")[1].split(":")[0]
+        calls.append(model)
+        b = behaviour.get(model, "ok")
+        if b == "timeout":
+            raise httpx.ReadTimeout("slow", request=req)
+        if b != "ok":
+            return httpx.Response(b, text=f"error {b}")
+        return httpx.Response(200, json=OK_ANSWER)
 
-    g = Gemini(api_key="k", client=client(handler))
-    assert g.generate_json("hi", {"type": "OBJECT"}, system="sys") == {"ok": True}
-    assert seen["path"].endswith("/models/gemini-3.0-flash:generateContent")
-    assert seen["body"]["generationConfig"]["responseMimeType"] == "application/json"
-    assert seen["body"]["systemInstruction"]["parts"][0]["text"] == "sys"
+    return client(handler), calls
 
 
-def test_gemini_configured_model_skips_listing():
-    def handler(req):
-        assert ":generateContent" in req.url.path and "my-model" in req.url.path
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
+def test_rank_models_prefers_flash_then_lite_and_skips_previews():
+    from app.services.gemini import rank_models
 
-    assert Gemini(api_key="k", model="my-model", client=client(handler)).generate_json("x", {}) == {}
+    names = {m["name"] for m in MODELS["models"] if "generateContent" in m["supportedGenerationMethods"]}
+    assert rank_models(names) == ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"]
 
 
-def test_gemini_error_is_service_error_without_key_in_message():
-    g = Gemini(api_key="secret-key", model="m", client=client(lambda r: httpx.Response(400, text="bad request")))
+def test_picks_best_model_that_actually_answers():
+    c, _ = gemini_server({"gemini-3.8-flash": "timeout", "gemini-2.5-flash": 404})
+    g = Gemini(api_key="k", client=c, cache_file=None)
+    assert g.resolve_model() == "gemini-3.5-flash-lite"
+    assert g.generate_json("hi", {"type": "OBJECT"}) == {"ok": True}
+
+
+def test_falls_through_to_next_model_when_chosen_one_fails_later(tmp_path):
+    behaviour = {}
+    c, calls = gemini_server(behaviour)
+    g = Gemini(api_key="k", client=c, cache_file=None)
+    assert g.resolve_model() == "gemini-3.8-flash"
+    behaviour["gemini-3.8-flash"] = 503  # becomes overloaded after the probe
+    calls.clear()
+    assert g.generate_json("hi", {}) == {"ok": True}
+    assert calls[0] == "gemini-3.8-flash" and calls[-1] != "gemini-3.8-flash"
+    assert g.model_in_use != "gemini-3.8-flash"
+
+
+def test_model_choice_is_cached_per_key(tmp_path):
+    cache = tmp_path / "g.json"
+    c, calls = gemini_server({"gemini-3.8-flash": 503})
+    Gemini(api_key="k", client=c, cache_file=cache).resolve_model()
+    probes = len(calls)
+    assert Gemini(api_key="k", client=c, cache_file=cache).resolve_model() == "gemini-2.5-flash"
+    assert len(calls) == probes  # second instance used the cache, no new probes
+    assert "k" not in cache.read_text().split('"key"')[0]  # the key itself is not stored
+
+
+def test_preferred_model_is_tried_first():
+    c, _ = gemini_server({})
+    assert Gemini(api_key="k", model="gemini-3.5-flash-lite", client=c, cache_file=None).resolve_model() == "gemini-3.5-flash-lite"
+
+
+def test_no_working_model_is_a_clear_error():
+    c, _ = gemini_server({m: 503 for m in ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-3.5-flash-lite",
+                                           "gemini-flash-latest"]})
+    with pytest.raises(ServiceError, match="no model answered"):
+        Gemini(api_key="k", client=c, cache_file=None).resolve_model()
+
+
+def test_gemini_error_never_contains_the_key():
+    g = Gemini(api_key="secret-key-123", model="m", client=client(lambda r: httpx.Response(400, text="bad")),
+               cache_file=None)
+    g._working = ["m"]
     with pytest.raises(ServiceError) as e:
         g.generate_json("x", {})
-    assert "secret-key" not in str(e.value)
+    assert "secret-key-123" not in str(e.value)
 
 
 # ---------- Stock ----------

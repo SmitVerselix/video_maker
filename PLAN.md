@@ -15,7 +15,7 @@ Paste a Hindi voiceover script, click **Generate**, then download a finished vid
 | Hardware target | Normal laptop, no GPU |
 | Input | Voiceover text only (Hindi/Hinglish script) |
 | Voice | Microsoft Edge TTS. Default **hi-IN-MadhurNeural** (male), switchable per video |
-| Visuals | Free stock footage (Pexels + Pixabay), animated text/graphics, free AI images, your own uploads |
+| Visuals | Free CC0/public-domain photos (Openverse) + motion graphics + your uploads. Changed in Phase 3: Pexels paused new keys and Pixabay wasn't available, so stock video and AI images became optional extras |
 | Uploads | Optional "Add media" box. The AI places each upload in the scene it fits best |
 | Captions (Shorts) | Word-by-word highlight (2–4 words on screen, spoken word in purple) |
 | Captions (16:9) | Subtitle style at the bottom |
@@ -77,7 +77,8 @@ Library entry: video.mp4 + thumbnail.png + posting details (+ .srt for 16:9)
 | Text and graphics | Pillow + HarfBuzz (`uharfbuzz`) + FreeType (`freetype-py`) | Correct Hindi conjuncts and matras on every OS, no system libraries |
 | Music and SFX | NumPy synthesis → WAV | Original audio, no licensing issues |
 | Text AI | Gemini API (model name configurable in `.env`) | Free tier, good Hindi/Hinglish |
-| Stock | Pexels API + Pixabay API | Free keys, vertical and horizontal footage |
+| Photos | Openverse API (no key; CC0/public domain from rawpixel, StockSnap, WordPress Photo Directory) | Free, no credit needed |
+| Stock video (optional) | Pexels / Pixabay | Only if you already have a key |
 | AI images | Pollinations (no key) | Free, runs online so the laptop doesn't need a GPU |
 | Transliteration | Gemini → fallback `indic-transliteration` | Devanagari → Roman Hinglish captions |
 
@@ -187,7 +188,7 @@ Measured in Phase 2 (Intel i5-10400, no GPU): a 58 sec Short (voice + captions +
 |---|---|---|
 | 1 ✅ | **Foundation + risk checks** — repo skeleton, setup/run scripts, `.env` handling. Spike: render Devanagari captions correctly (conjuncts like क्ष, त्र, matras). Spike: Edge TTS Hindi word timestamps | A test frame shows correct Hindi text, and the TTS returns word timings, on Mac and Windows |
 | 2 ✅ | **Core Short** — script → Edge TTS → word-highlight captions → plain branded background → 1080×1920 MP4 | A 60–90 sec Short with synced captions plays correctly |
-| 3 🔶 | **Visuals** (built; live test with your API keys pending) — Roman Hinglish caption option (Gemini transliteration), Gemini scene planner, Pexels/Pixabay fetch, Pollinations images, graphic cards, upload auto-placement, Ken Burns motion, fallbacks when a source fails | Every scene gets a relevant visual automatically |
+| 3 ✅ | **Visuals** — scenes planned by Gemini (auto-picks a working free model): free CC0/public-domain photos from Openverse (brand colour grade, framed layout for wide photos), 7 motion-graphic templates (headline, stat, question, list, versus, timeline, kinetic) with Material Icons, your uploads, Roman Hinglish captions; optional stock video (Pexels/Pixabay) and AI images (Pollinations); never shows numbers that aren't in the script | Every scene gets a relevant visual automatically |
 | 4 | **Audio + branding** — synth music bed, SFX on cuts, ducking, text logo, intro sting, outro CTA, progress bar | Finished-looking Short in VOIDRUSH style |
 | 5 | **Posting kit** — Gemini metadata (per-video language), thumbnail generator, Instagram caption | All copy fields + thumbnail produced |
 | 6 | **Web app + library** — Generate page with progress, video page with copy buttons, library with Posted toggle, settings | Full flow in the browser: paste → download → copy |
@@ -206,6 +207,8 @@ Measured in Phase 2 (Intel i5-10400, no GPU): a 58 sec Short (voice + captions +
 | Gemini free-tier limits or outages | Low usage (~2 calls per video). Retries. Template-based fallback for metadata |
 | Gemini free tier may use your prompts to improve Google products | Only scripts and metadata are sent, nothing private |
 | Pollinations slow or down | Falls back to stock footage or graphic cards automatically |
+| Free models that are listed but don't answer (Gemini: most Flash models hang or return 503 on free keys) | Each candidate is test-called; the best one that answers is used and cached for a day; automatic switch to a backup model |
+| Gemini inventing facts on screen (e.g. a "10x" stat not in the script) | Instruction + code check: graphics with numbers not in the script fall back to a plain headline |
 | Pollinations free tier: **1 image per ~45 s per IP** without a key (found in Phase 3) | Requests are queued and spaced; max 2 AI images per video without a key (`AI_IMAGES_PER_VIDEO`); optional `POLLINATIONS_API_KEY` removes the wait |
 | AI images resembling real people (script names creators) | AI prompts never contain names: Gemini is instructed to use anonymous silhouettes; the offline plan uses generic prompts only |
 | Stock clips don't match the scene | Several keywords per scene. Falls back to a graphic card |

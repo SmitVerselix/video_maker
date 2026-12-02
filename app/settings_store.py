@@ -28,24 +28,28 @@ class SettingField:
     pattern: str = ""  # allowed characters for text/secret values
 
 
+# API keys come in several formats (e.g. Google's "AIza…" and newer "AQ.…" keys), so allow
+# any printable characters except whitespace, quotes and "#" (which would break the .env line).
+_KEY_PATTERN = r"[^\s\"'#=]{10,300}"
+
 FIELDS: list[SettingField] = [
     SettingField("GEMINI_API_KEY", "Gemini API key", "secret",
-                 "Plans the visuals and writes Hinglish captions (and titles/descriptions in Phase 5).",
-                 "https://aistudio.google.com/apikey", pattern=r"[A-Za-z0-9_\-]{10,200}"),
-    SettingField("PEXELS_API_KEY", "Pexels API key", "secret",
-                 "Free stock video, the main source of footage.",
-                 "https://www.pexels.com/api/", pattern=r"[A-Za-z0-9_\-]{10,200}"),
-    SettingField("PIXABAY_API_KEY", "Pixabay API key", "secret",
-                 "Free stock video, used when Pexels has nothing that fits.",
-                 "https://pixabay.com/api/docs/", pattern=r"[A-Za-z0-9_\-]{10,200}"),
+                 "Plans the visuals and motion graphics, writes Hinglish captions (and titles/descriptions in Phase 5).",
+                 "https://aistudio.google.com/apikey", pattern=_KEY_PATTERN),
+    SettingField("PEXELS_API_KEY", "Pexels API key (optional)", "secret",
+                 "Stock video. Pexels has paused new keys; add one only if you already have it.",
+                 "https://www.pexels.com/api/", pattern=_KEY_PATTERN),
+    SettingField("PIXABAY_API_KEY", "Pixabay API key (optional)", "secret",
+                 "Stock video. Optional: free photos and motion graphics work without it.",
+                 "https://pixabay.com/api/docs/", pattern=_KEY_PATTERN),
     SettingField("POLLINATIONS_API_KEY", "Pollinations API key (optional)", "secret",
-                 "AI images work without it, but only 1 image every ~45 s (so max 2 per video).",
-                 "https://enter.pollinations.ai", pattern=r"[A-Za-z0-9_\-.]{10,300}"),
+                 "Only needed for AI images. Without it, AI images are limited to 1 every ~45 s.",
+                 "https://enter.pollinations.ai", pattern=_KEY_PATTERN),
     SettingField("GEMINI_MODEL", "Gemini model", "text",
-                 "Leave blank to pick the newest stable Flash model automatically.",
+                 "Leave blank to use the best model that is answering right now (checked automatically).",
                  placeholder="automatic", pattern=r"[A-Za-z0-9._\-]{0,80}"),
     SettingField("AI_IMAGES_PER_VIDEO", "AI images per video", "number",
-                 "Blank = 2 without a Pollinations key, 8 with one.", placeholder="automatic"),
+                 "0 or blank = off (default without a Pollinations key). Without a key keep it at 2 or less.", placeholder="automatic"),
     SettingField("DEFAULT_VOICE", "Default voice", "select", "Can still be changed per video.",
                  options=VOICES),
 ]

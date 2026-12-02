@@ -70,8 +70,8 @@ def get_settings() -> Settings:
         pexels_api_key=env("PEXELS_API_KEY"),
         pixabay_api_key=env("PIXABAY_API_KEY"),
         pollinations_api_key=pollinations,
-        # Free keyless Pollinations allows ~1 image / 45 s, so keep AI images few by default.
-        ai_images_per_video=_int(env("AI_IMAGES_PER_VIDEO"), 8 if pollinations else 2),
+        # AI images are off by default (free keyless Pollinations allows only ~1 image / 45 s).
+        ai_images_per_video=_int(env("AI_IMAGES_PER_VIDEO"), 8 if pollinations else 0),
         default_voice=env("DEFAULT_VOICE", "hi-IN-MadhurNeural"),
         host=env("HOST", "127.0.0.1"),
         port=_int(env("PORT"), 8000),

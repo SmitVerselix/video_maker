@@ -14,7 +14,7 @@ import httpx
 from app.config import get_settings
 from app.services.http import ServiceError, cached_download, make_client, request_with_retry
 
-PEXELS_API = "https://api.pexels.com/videos/search"
+PEXELS_API = "https://api.pexels.com/v1/videos/search"  # old /videos/ path is being deprecated
 PIXABAY_API = "https://pixabay.com/api/videos/"
 
 

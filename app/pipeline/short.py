@@ -15,7 +15,7 @@ from app.config import OUTPUT_DIR, get_settings
 from app.media import media_duration
 from app.pipeline.align import CaptionWord, align, clean_script
 from app.pipeline.captions import CaptionRenderer, group_words
-from app.pipeline.planner import plan_scenes
+from app.pipeline.planner import ScenePlan, allowed_visuals, plan_scenes
 from app.pipeline.scenes import split_scenes
 from app.pipeline.transliterate import to_roman
 from app.pipeline.tts import synthesize
@@ -45,10 +45,25 @@ class ShortResult:
 
 
 def _roman_headlines(headlines: list[str], gemini: Gemini | None) -> list[str]:
-    """Transliterate each headline word by word (one Gemini call for all of them)."""
+    """Transliterate each text word by word (one Gemini call for all of them)."""
     flat = [w for h in headlines for w in h.split()]
     roman = iter(to_roman(flat, gemini))
     return [" ".join(next(roman) for _ in h.split()) for h in headlines]
+
+
+_GRAPHIC_TEXT = ("headline", "number", "label", "left", "right")
+
+
+def _romanize_graphics(plans: list[ScenePlan], gemini: Gemini | None) -> None:
+    """On-screen graphic text follows the caption script (Roman Hinglish), all in one Gemini call."""
+    texts: list[str] = []
+    for p in plans:
+        texts += [getattr(p.graphic, f) for f in _GRAPHIC_TEXT] + list(p.graphic.items)
+    roman = iter(_roman_headlines(texts, gemini))
+    for p in plans:
+        for f in _GRAPHIC_TEXT:
+            setattr(p.graphic, f, next(roman))
+        p.graphic.items = [next(roman) for _ in p.graphic.items]
 
 
 def make_short(
@@ -70,8 +85,19 @@ def make_short(
     gemini = gemini if gemini is not None else Gemini.from_settings()
     folder = out_dir or OUTPUT_DIR / "videos" / datetime.now().strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True, exist_ok=True)
-    stage = on_stage or (lambda name, p: None)
+    user_stage = on_stage or (lambda name, p: None)
     started = time.monotonic()
+    timings: dict[str, float] = {}
+    current = {"name": None, "since": started}
+
+    def stage(name: str, p: float) -> None:
+        if name != current["name"]:  # record how long each stage took (see meta.json)
+            now = time.monotonic()
+            if current["name"]:
+                timings[current["name"]] = round(now - current["since"], 1)
+            current["name"], current["since"] = name, now
+        user_stage(name, p)
+
     warnings: list[str] = []
     seed = int(hashlib.sha1(script.encode()).hexdigest()[:6], 16)
     vcfg = theme()["video"]
@@ -107,16 +133,14 @@ def make_short(
     scenes = split_scenes(words, duration)
     if not gemini:
         warnings.append("No Gemini key: visuals were planned offline (add GEMINI_API_KEY for smarter visuals).")
-    plans = plan_scenes(scenes, script, uploads or [], gemini)
-    if caption_script == "roman":  # graphic headlines match the captions
-        for p, roman in zip(plans, _roman_headlines([p.headline for p in plans], gemini)):
-            p.headline = roman
+    resolver = resolver or VisualResolver(size, seed=seed)
+    visuals = allowed_visuals(bool(uploads), bool(resolver.stock), resolver.ai_budget)
+    plans = plan_scenes(scenes, script, uploads or [], gemini, visuals)
+    if caption_script == "roman":
+        _romanize_graphics(plans, gemini)
 
     # 4. Visuals
     stage("visuals", _P["visuals"])
-    resolver = resolver or VisualResolver(size, seed=seed)
-    if not resolver.stock:
-        warnings.append("No Pexels/Pixabay keys: stock footage was skipped (AI images and graphics used instead).")
     span = _P["render"] - _P["visuals"]
     assets = resolver.resolve_all(plans, scenes, on_progress=lambda p: stage("visuals", _P["visuals"] + span * p))
     fallbacks = [a for a in assets if "fallback after" in a.note]
@@ -150,8 +174,9 @@ def make_short(
         "voice": voice, "caption_script": caption_script, "duration": round(duration, 2),
         "words": len(words), "scenes": len(scenes),
         "visual_sources": {src: sum(a.source == src for a in assets) for src in sorted({a.source for a in assets})},
-        "gemini_model": gemini.model if gemini else None,
-        "credits": credits, "render_seconds": round(result.render_seconds, 1), "warnings": warnings,
+        "gemini_model": gemini.model_in_use if gemini else None,
+        "credits": credits, "render_seconds": round(result.render_seconds, 1), "stage_seconds": timings,
+        "warnings": warnings,
         "created": datetime.now().isoformat(timespec="seconds"),
     })
     return result

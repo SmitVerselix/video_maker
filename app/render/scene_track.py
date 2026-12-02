@@ -9,9 +9,9 @@ from PIL import Image
 from app.brand import theme
 from app.pipeline.scenes import Scene
 from app.pipeline.visuals import SceneAsset
-from app.render.background import Background
-from app.render.graphics import GraphicCard
-from app.render.media_frames import ClipReader, KenBurns
+from app.render.background import MotionBackdrop
+from app.render.graphics import make_card
+from app.render.media_frames import ClipReader, photo_source
 
 
 def _shade_mask(size: tuple[int, int]) -> Image.Image:
@@ -32,7 +32,7 @@ class SceneTrack:
         self.assets = {a.scene_id: a for a in assets}
         self.size = size
         self.fps = fps
-        self.bg = Background(size)
+        self.backdrop = MotionBackdrop(size)
         self.shade = _shade_mask(size)
         self.black = Image.new("RGB", size, (0, 0, 0))
         self._index = -1
@@ -44,8 +44,12 @@ class SceneTrack:
         if asset.kind == "video" and asset.path:
             return ClipReader(Path(asset.path), self.size, self.fps, scene.duration)
         if asset.kind == "image" and asset.path:
-            return KenBurns(Path(asset.path), self.size, scene.duration, seed=scene.id)
-        return GraphicCard(asset.headline, self.size, self.bg)
+            try:
+                return photo_source(Path(asset.path), self.size, scene.duration, seed=scene.id,
+                                    grade=asset.source != "upload")
+            except OSError:  # unreadable file: show the scene's graphic instead
+                pass
+        return make_card(asset.graphic, self.size, self.backdrop, scene.duration)
 
     def frame(self, t: float) -> Image.Image:
         i = self._index if self._index >= 0 else 0

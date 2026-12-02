@@ -60,6 +60,17 @@ def test_invalid_values_are_rejected_without_echoing_secrets(name, value):
     assert value not in str(e.value) or name != "GEMINI_API_KEY"
 
 
+@pytest.mark.parametrize("key", [
+    "AIzaSyTestKey1234567890abcd",          # classic Google key
+    "AQ.Ab8Example_key-with.dots-123456",   # newer Google key format with dots
+    "563492ad6f91700001000001abcdef",       # Pexels-style hex
+    "12345678-abcdef0123456789abcdef01",    # Pixabay-style
+])
+def test_real_key_formats_are_accepted(key):
+    settings_store.save({"GEMINI_API_KEY": key})
+    assert config.get_settings().gemini_api_key == key
+
+
 def test_describe_masks_secrets():
     settings_store.save({"GEMINI_API_KEY": KEY})
     gem = next(f for f in settings_store.describe() if f["name"] == "GEMINI_API_KEY")

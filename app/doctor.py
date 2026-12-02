@@ -66,9 +66,9 @@ def _api_keys() -> list[Check]:
     s = get_settings()
     keys = {
         "Gemini API key": (s.gemini_api_key, "not set: visuals planned offline, Hinglish by rules"),
-        "Pexels API key": (s.pexels_api_key, "not set: no Pexels stock footage"),
-        "Pixabay API key": (s.pixabay_api_key, "not set: no Pixabay stock footage"),
-        "Pollinations API key": (s.pollinations_api_key, "optional: without it, 1 AI image per ~45 s"),
+        "Pexels API key": (s.pexels_api_key, "optional: free photos + motion graphics are used instead"),
+        "Pixabay API key": (s.pixabay_api_key, "optional: free photos + motion graphics are used instead"),
+        "Pollinations API key": (s.pollinations_api_key, "optional: only needed for AI images"),
     }
     return [Check(n, bool(v), "set" if v else why, required=False) for n, (v, why) in keys.items()]
 
@@ -82,10 +82,9 @@ def online_service_checks() -> list[Check]:
             from app.services.gemini import Gemini
 
             g = Gemini.from_settings()
-            model = g.resolve_model()
-            reply = g.generate_json("Reply with ok=true.", {"type": "OBJECT", "properties": {"ok": {"type": "BOOLEAN"}},
-                                                          "required": ["ok"]}, temperature=0)
-            out.append(Check("Gemini (online)", reply.get("ok") is True, f"model {model}", required=False))
+            working = g.working_models(refresh=True)  # re-test which models answer right now
+            extra = f" (+{len(working) - 1} backup)" if len(working) > 1 else ""
+            out.append(Check("Gemini (online)", True, f"using {working[0]}{extra}", required=False))
         except Exception as e:  # noqa: BLE001
             out.append(Check("Gemini (online)", False, str(e)[:200], required=False))
     for name, key in (("Pexels", s.pexels_api_key), ("Pixabay", s.pixabay_api_key)):
