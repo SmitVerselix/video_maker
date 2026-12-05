@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Generate · VOIDRUSH Video Maker{% endblock %}
+{% block title %}{{ "Stickman" if style == "stickman" else "Generate" }} · VOIDRUSH Video Maker{% endblock %}
 {% block style %}
   .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:20px; margin-bottom:16px; }
   label.h { display:block; font-weight:700; margin-bottom:8px; }
@@ -28,9 +28,19 @@
   .go button { padding:14px 28px; font-size:16px; }
   .note { font-size:13px; color:var(--muted); }
   #msg.FAIL { color:var(--fail); }
+  .stick-info { display:flex; gap:16px; align-items:center; }
+  .stick-info svg { flex:none; width:64px; height:64px; background:#fff; border-radius:12px; padding:6px; }
+  .stick-info p { margin:0; font-size:14px; line-height:1.55; }
 {% endblock %}
 {% block content %}
-  {% if source %}
+  {% if style == "stickman" %}
+  {% if source %}<h1>Make again · Stickman</h1>
+  <p class="tag">Based on <a href="/videos/{{ source.id }}">{{ source.title or "your previous video" }}</a>.
+    Change anything you like, or just click the button to draw it again.
+  {% else %}<h1>Make a Stickman video</h1>
+  <p class="tag">Paste the Hindi voiceover script. Every scene is drawn as a stick-figure cartoon, with the voice, captions, music and posting kit as usual.
+  {% endif %}
+  {% elif source %}
   <h1>Make again</h1>
   <p class="tag">Based on <a href="/videos/{{ source.id }}">{{ source.title or "your previous video" }}</a>.
     Change anything you like (script, format, voice, clips, languages), or just click the button to make it again with the same settings.
@@ -41,6 +51,16 @@
     {% if not has_gemini %}<br><span class="WARN">No Gemini key yet: visuals and titles will be planned offline. Add it in <a href="/settings">Settings</a> for much better results.</span>{% endif %}</p>
 
   <form id="form" autocomplete="off">
+    {% if style == "stickman" %}
+    <div class="card stick-info">
+      <svg viewBox="0 0 64 64" fill="none" stroke="#111" stroke-width="3.5" stroke-linecap="round" aria-hidden="true">
+        <circle cx="32" cy="14" r="8"/><path d="M32 22v20M32 42l-10 16M32 42l10 16M32 29l-13-7M32 29l13-9"/></svg>
+      <p>Every scene is drawn as an animated stick-figure cartoon{% if has_gemini %}, planned by Gemini{% endif %}.
+        Paste a normal voiceover, <b>or a screenplay in any format</b>: scenes, actions, a narrator and characters
+        talking ("Scene 1: …", "Rahul: …", "[he runs]", "Text: …"). Each character gets their own voice and look,
+        speaks with a moving mouth, and the drawings follow your directions. Drawn on your computer: free and quick.</p>
+    </div>
+    {% endif %}
     <div class="card">
       <label class="h">Format</label>
       <div class="seg" style="max-width:520px">
@@ -53,7 +73,11 @@
     <div class="card">
       <label class="h" for="script">Voiceover script</label>
       <textarea id="script" name="script" maxlength="{{ max_chars }}" required
-                placeholder="Jimmy Donaldson, जिन्हें दुनिया MrBeast के नाम से जानती है। …">{{ defaults.script }}</textarea>
+                placeholder="{% if style == 'stickman' %}Scene 1: Stickman is sleeping peacefully.
+Narrator: &quot;Every morning, Stickman promises to wake up early!&quot;
+Scene 2: The alarm rings loudly.
+Stickman: &quot;Just 5 more minutes...&quot;
+Text: &quot;Never disrespect your alarm!&quot;{% else %}Jimmy Donaldson, जिन्हें दुनिया MrBeast के नाम से जानती है। …{% endif %}">{{ defaults.script }}</textarea>
       <div class="meta"><span id="count">0 words</span><span id="estimate"></span></div>
     </div>
 
@@ -88,12 +112,14 @@
       </div>
     </div>
 
+    {% if style != "stickman" %}{# the Stickman tab draws every scene, so no clips #}
     <div class="card">
       <label class="h">Your own clips or images <span class="muted" style="font-weight:400">(optional)</span></label>
       <div class="drop" id="drop">Drop files here or click to choose. Each one goes into the scene it fits best.
         <input type="file" id="media" multiple accept="{{ accept }}" hidden></div>
       <ul class="files" id="files"></ul>
     </div>
+    {% endif %}
 
     <div class="card">
       <details>
@@ -122,21 +148,37 @@
   const wps = () => WORDS_PER_SECOND[document.getElementById("voice_speed").value] || 2.6;
 
   const fmt = () => form.querySelector('input[name="video_format"]:checked').value;
+  const STYLE = {{ style | tojson }}, STICKMAN = STYLE === "stickman";
   const FORMAT_NOTES = {
     short: "1080×1920 YouTube Short with word-by-word highlighted captions. Aim for 60–90 seconds.",
     long: "1920×1080 video with bottom subtitles, a captions.srt file and chapters in the description. Rendering takes about twice the video's length (a 5-minute video ≈ 10 minutes).",
   };
   const clock = (s) => s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${s} s`;
 
+  // Stickman screenplays: count only the spoken words (directions and on-screen text are not voiced).
+  const HEADING = /^\W*(scene|seen|shot|ending|intro|outro|hook|सीन|दृश्य)(?![a-z])/i;
+  const NOT_SPOKEN = /^\W*(text|on[- ]?screen|caption|title|टेक्स्ट)\s*[:\-–]/i;
+  const SPEAKER = /^\W*[^\s:()\[\]][^:()\[\]]{0,24}?\s*(\([^)]*\))?\s*(:|\s[-–]\s)\s*(.+)$/;
+  function screenplay(text) {
+    const lines = text.split(/\n/).map((l) => l.trim()).filter(Boolean);
+    const scenes = lines.filter((l) => HEADING.test(l)).length;
+    const said = lines.filter((l) => !HEADING.test(l) && !NOT_SPOKEN.test(l) && SPEAKER.test(l))
+                      .map((l) => l.match(SPEAKER)[3]);
+    if (!scenes && said.length < 2) return null;  // plain narration
+    return { scenes, spoken: said.join(" ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length };
+  }
+
   function updateCount() {
     const words = script.value.trim() ? script.value.trim().split(/\s+/).length : 0;
-    const seconds = Math.round(words / wps()) + 3;  // + intro/outro
+    let seconds = Math.round(words / wps()) + 3;  // + intro/outro
+    const play = STICKMAN ? screenplay(script.value) : null;
+    if (play) seconds = Math.round(play.spoken / wps() + play.scenes * 1.2) + 3;  // only the spoken lines are voiced
     const long = fmt() === "long";
     document.getElementById("format-note").textContent = FORMAT_NOTES[fmt()];
     document.getElementById("captions-label").textContent = long ? "Subtitles" : "Captions";
     count.textContent = `${words} words · ${script.value.length}/{{ max_chars }} characters`;
     if (!words) { estimate.textContent = ""; return; }
-    estimate.textContent = `≈ ${clock(seconds)} video`;
+    estimate.textContent = `≈ ${clock(seconds)} video` + (play ? " (screenplay: spoken lines only)" : "");
     let note = "";
     if (!long) {
       if (seconds > 180) note = " · too long for Shorts (max 180 s): choose Long video";
@@ -154,11 +196,11 @@
   form.querySelectorAll('input[name="video_format"]').forEach((r) => r.addEventListener("change", updateCount));
   document.getElementById("voice_speed").addEventListener("change", updateCount);
 
-  // ---- uploads ----
+  // ---- uploads (not on the Stickman tab: every scene is a drawing) ----
   const drop = document.getElementById("drop"), input = document.getElementById("media"), list = document.getElementById("files");
   let files = [];
   // Make again: files from the previous video, kept unless removed here
-  let kept = {{ defaults.uploads | tojson }};
+  let kept = STICKMAN ? [] : {{ defaults.uploads | tojson }};
   const SOURCE_ID = {{ (source.id if source else "") | tojson }};
   function fileItem(label, size, note, onRemove) {
     const li = document.createElement("li");
@@ -168,6 +210,7 @@
     li.append(x); return li;
   }
   function renderFiles() {
+    if (!list) return;
     list.replaceChildren(
       ...kept.map((k, i) => fileItem(k.label, k.size, " · from the previous video", () => { kept.splice(i, 1); renderFiles(); })),
       ...files.map((f, i) => fileItem(f.name, f.size, "", () => { files.splice(i, 1); renderFiles(); })));
@@ -176,11 +219,13 @@
     for (const f of list_) if (files.length + kept.length < {{ max_uploads }}) files.push(f);
     renderFiles();
   }
-  drop.onclick = () => input.click();
-  input.onchange = () => { addFiles(input.files); input.value = ""; };
-  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
-  drop.ondragleave = () => drop.classList.remove("over");
-  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); };
+  if (drop) {
+    drop.onclick = () => input.click();
+    input.onchange = () => { addFiles(input.files); input.value = ""; };
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+    drop.ondragleave = () => drop.classList.remove("over");
+    drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); };
+  }
 
   // ---- submit ----
   form.addEventListener("submit", async (e) => {
@@ -194,6 +239,7 @@
     data.append("post_language", document.getElementById("post_language").value);
     data.append("video_format", fmt());
     data.append("voice_speed", document.getElementById("voice_speed").value);
+    data.append("visual_style", STYLE);
     const options = {};
     form.querySelectorAll("[data-option]").forEach((c) => (options[c.dataset.option] = c.checked));
     data.append("options", JSON.stringify(options));

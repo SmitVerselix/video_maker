@@ -61,7 +61,8 @@
       if (status) cover.append(el("span", { className: "pill " + status[0], textContent: status[1] }));
       const secs = Math.round(v.duration || 0);
       if (secs) cover.append(el("span", { className: "dur", textContent: secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : `${secs}s` }));
-      if (v.format === "long") cover.append(el("span", { className: "fmt", textContent: "16:9" }));
+      const tags = [v.style === "stickman" ? "Stickman" : "", v.format === "long" ? "16:9" : ""].filter(Boolean);
+      if (tags.length) cover.append(el("span", { className: "fmt", textContent: tags.join(" · ") }));
       return el("a", { className: "item" + (v.format === "long" ? " long" : ""), href: `/videos/${encodeURIComponent(v.id)}` }, cover,
         el("div", { className: "info" }, el("strong", { textContent: v.title || "Untitled" }),
           el("span", { textContent: new Date(v.created).toLocaleString() }), youtubeLine(v.youtube)));

@@ -12,16 +12,26 @@ import logging
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.pipeline.scenes import Scene
 from app.render.graphics import TEMPLATES, GraphicSpec
 from app.render.icons import available_icons
+from app.render.backdrops import SETTINGS, TIMES
+from app.render.stickman import EXPRESSIONS, POSES, SECOND, StickSpec
+
+if TYPE_CHECKING:
+    from app.pipeline.dialogue import SceneStory
+    from app.pipeline.screenplay import Screenplay
 from app.services.gemini import Gemini, GeminiImage, load_image
 from app.services.http import ServiceError
 
 log = logging.getLogger(__name__)
 
-VISUAL_TYPES = ("photo", "graphic", "upload", "stock_video", "ai_image")
+VISUAL_TYPES = ("photo", "graphic", "upload", "stock_video", "ai_image", "stickman")
+# "cinematic": the VOIDRUSH look (photos, motion graphics, the user's clips).
+# "stickman": every scene is a code-drawn stick-figure cartoon (the Stickman tab).
+VISUAL_STYLES = ("cinematic", "stickman")
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 
@@ -39,6 +49,7 @@ class ScenePlan:
     upload: str | None = None  # path of the user's file when visual == "upload"
     source: str = "offline"  # "gemini" or "offline"
     person: str = ""  # the real creator/person this scene is about (as named in the script), if any
+    stick: dict = field(default_factory=dict)  # StickSpec for "stickman" scenes
 
     @property
     def headline(self) -> str:
@@ -122,7 +133,9 @@ def _schema(visuals: list[str], icons: list[str]) -> dict:
     }
 
 
-def allowed_visuals(has_uploads: bool, has_stock: bool, ai_budget: int) -> list[str]:
+def allowed_visuals(has_uploads: bool, has_stock: bool, ai_budget: int, style: str = "cinematic") -> list[str]:
+    if style == "stickman":
+        return ["stickman"]
     out = ["photo", "graphic"]
     if has_uploads:
         out.append("upload")
@@ -139,7 +152,21 @@ def plan_scenes(
     uploads: list[Path] | None = None,
     gemini: Gemini | None = None,
     visuals: list[str] | None = None,
+    style: str = "cinematic",
+    screenplay: Screenplay | None = None,
+    stories: list[SceneStory] | None = None,
 ) -> list[ScenePlan]:
+    """``screenplay`` / ``stories`` (stickman only): the script's cast, and per scene its direction,
+    timed dialogue and on-screen text."""
+    if style not in VISUAL_STYLES:
+        raise ValueError(f"style must be one of {VISUAL_STYLES}")
+    if style == "stickman":
+        if gemini:
+            try:
+                return _gemini_stickman_plan(gemini, scenes, script, screenplay, stories)
+            except ServiceError as e:
+                log.warning("Gemini planning failed, using the offline stickman plan: %s", e)
+        return offline_stickman_plan(scenes, script, screenplay, stories)
     uploads = uploads or []
     visuals = visuals or allowed_visuals(bool(uploads), False, 0)
     if gemini:
@@ -296,6 +323,319 @@ def _place_unused_uploads(plans: list[ScenePlan], uploads: list[Path], used: set
             continue
         target = free.pop(0)
         target.visual, target.upload = "upload", str(path)
+
+
+# ---------- stickman plan ----------
+
+_PLACE_HELP = ('"hand" (held; with hold_up it is raised high, with carry it is held in front, with sit_desk it is on '
+               'the desk, with throw it flies away), "above" (floating over the head: an idea, a feeling, an alert), '
+               '"thought" (in a thought bubble: what the figure thinks or wants), "left" / "right" (big, standing on the '
+               'ground beside the figure; with point/present use "right"), "chase" (an object or animal with little '
+               'legs running after the figure: use with the run pose)')
+
+
+def _stickman_system(icons: list[str], screenplay: Screenplay | None = None) -> str:
+    poses = "\n".join(f'- "{k}": {v}' for k, v in POSES.items())
+    settings = "\n".join(f'  - "{k}": {v}' for k, v in SETTINGS.items())
+    choose = f"""For every scene choose:
+- pose, one of:
+{poses}
+- expression: {", ".join(EXPRESSIONS)}.
+- props: 0-2 objects, each an icon from: {", ".join(icons)}.
+  place: {_PLACE_HELP}.
+  motion: "shake" for something ringing, buzzing or vibrating (an alarm, a phone), otherwise "none".
+- second: "none", "friend" (a second stick figure on the left) or "crowd" (small cheering figures: fans, an audience). With "friend", also give second_pose and second_expression.
+- setting: the background, one of:
+{settings}
+- time: {", ".join(TIMES)} (night for sleeping, stars, late; evening for sunsets)."""
+    if screenplay:
+        cast = "; ".join(f"{c.name} ({c.kind}{', ' + c.gender if c.kind == 'person' else ''})" for c in screenplay.cast)
+        return f"""You draw an animated stick-figure cartoon from a screenplay: simple black stick figures on white paper. The main figure in every scene is {screenplay.main}. Cast: {cast}.
+
+Each scene comes with its DIRECTION (what happens: draw exactly that), the dialogue (who says what: it sets the mood and expressions) and any on-screen text (shown automatically: don't repeat it).
+
+{choose}
+- friend: when another person from the cast is in the scene (talking, or named in the direction), set second "friend" and friend to their cast name; otherwise "".
+- Objects or animals from the cast that act are props: an alarm ringing is an alarm icon with motion "shake"; an alarm that grows legs and chases is place "chase" with the run pose.
+- label: always "".
+- person: always "".
+
+Setting: where the scene happens, from the direction AND what the characters say (a talk about an exam is a classroom, "wake up" is a bedroom, "chai piyogi?" at work is the office). Keep the same setting and time scene after scene until the story clearly moves somewhere else (running out of the house is the street).
+Rules: follow the directions closely and keep the story easy to read; sleeping uses "sleep", throwing uses "throw" with the thrown object as the "hand" prop (it flies away), running away or being chased uses "run".
+Keep continuity between scenes: a figure stays where the story left them until the script says otherwise (still in bed and sleepy when the alarm rings and he answers "5 more minutes"; still holding something until it is thrown or dropped). Figures can talk in any pose."""
+    return f"""You are the director of VOIDRUSH stick-figure Shorts: a faceless Hindi YouTube channel about internet culture, YouTubers, streamers and viral stories, told with simple black stick figures on white paper. Every scene shows the same main stick figure acting out what the narration says.
+
+{choose}
+- label: big text above the scene, ONLY for a key number, amount or 1-3 punchy words from the narration (about one scene in three; otherwise ""). Write it in the same language and script as the narration. Never invent numbers: every number in a label must appear in the script.
+- person: the real creator, person or group the scene is about, written exactly as in the script, or "".
+- friend: "".
+
+Setting: a place that fits what is said (a creator filming: studio; awards, records, fame: stage; money and business: office; going viral, fans, the city: street; nature, travel: park or beach); "plain" for abstract facts. Change it only when the topic moves, not every scene.
+Rules: tell the story visually and vary it: never the same pose 3 scenes in a row, mix poses, expressions and props. Questions to the viewer suit think/shrug with a "help" prop in a thought bubble. Money suits attach_money/paid/savings, success suits celebrate/hold_up with emoji_events, fans suit crowd."""
+
+
+def _stickman_schema(icons: list[str]) -> dict:
+    return {
+        "type": "OBJECT",
+        "properties": {"scenes": {"type": "ARRAY", "items": {
+            "type": "OBJECT",
+            "properties": {
+                "id": {"type": "INTEGER"},
+                "pose": {"type": "STRING", "enum": list(POSES)},
+                "expression": {"type": "STRING", "enum": list(EXPRESSIONS)},
+                # icons, places and the friend's pose are listed in the instructions and checked by StickSpec:
+                # spelling every list out here makes the schema too branchy for the smaller Gemini models
+                "props": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
+                    "icon": {"type": "STRING"},
+                    "place": {"type": "STRING"},
+                    "motion": {"type": "STRING"},
+                }, "required": ["icon", "place"]}},
+                "second": {"type": "STRING", "enum": list(SECOND)},
+                "second_pose": {"type": "STRING"},
+                "second_expression": {"type": "STRING"},
+                "friend": {"type": "STRING"},
+                "setting": {"type": "STRING", "enum": list(SETTINGS)},
+                "time": {"type": "STRING", "enum": list(TIMES)},
+                "label": {"type": "STRING"},
+                "person": {"type": "STRING"},
+            },
+            "required": ["id", "pose", "expression", "props", "second", "setting", "time", "label"],
+        }}},
+        "required": ["scenes"],
+    }
+
+
+def _stick_plan(s: Scene, spec: StickSpec, fb: ScenePlan, script: str, source: str, person: str = "") -> ScenePlan:
+    if spec.label and invented_numbers(GraphicSpec("headline", headline=spec.label), script):
+        log.info("Scene %s: label had numbers not in the script; dropped", s.id)
+        spec.label = ""
+    graphic = GraphicSpec("headline", headline=spec.label) if spec.label else fb.graphic
+    return ScenePlan(s.id, "stickman", fb.search_query, "", graphic, source=source, person=person,
+                     stick=spec.to_dict())
+
+
+def _cast_story(spec: StickSpec, story: SceneStory, sp: Screenplay, friend: str = "") -> StickSpec:
+    """Fit a scene drawing to the screenplay: the script's on-screen text is the label, the person
+    talking to the hero stands beside them, everyone talking moves their mouth, and each keeps their look."""
+    main = sp.main
+    people = {c.name for c in sp.cast if c.kind == "person"}
+    friend = friend if friend in people and friend != main else ""
+    speakers = [ln.speaker for ln in story.lines if ln.speaker in people and ln.speaker != main]
+    if speakers and friend not in speakers:
+        friend = speakers[0]  # whoever talks in this scene must be on screen
+    if not friend and spec.second != "crowd":  # someone named in the scene is in it ("Sorry Priya...")
+        said = " ".join([story.direction or ""] + [ln.text for ln in story.lines]).casefold()
+        friend = next((n for n in people if n != main and n.casefold() in said), "")
+    if friend:
+        spec.second = "friend"
+    elif spec.second == "friend" and len(people) < 2:
+        spec.second = "none"  # nobody else in the story
+    spec.label = story.on_screen
+    who = {main: "main", friend: "friend"} if friend else {main: "main"}
+    spec.talk = [[ln.start, ln.end, who[ln.speaker]] for ln in story.lines if ln.speaker in who]
+    main_char, friend_char = sp.character(main), sp.character(friend) if friend else None
+    spec.look = main_char.look if main_char else "plain"
+    spec.second_look = friend_char.look if friend_char else ("cap" if spec.look == "plain" else "plain")
+    return StickSpec.from_dict(spec.to_dict())
+
+
+_GETS_UP = re.compile(r"\b(wakes?|woke|awake|gets? up|got up|jumps?|stands?|out of bed|runs?|running|walks?|throws?|"
+                      r"leaves?|goes|went|dances?|sits?|उठ|भाग)", re.I)
+_STAYS = ("talk", "stand", "shocked", "angry", "sad", "think", "shrug")
+
+
+def _continuity(plans: list[ScenePlan], stories: list[SceneStory]) -> None:
+    """A sleeping figure stays in bed (talking sleepily if it speaks) until a direction gets it up."""
+    asleep = False
+    for plan, story in zip(plans, stories):
+        pose = plan.stick.get("pose")
+        if pose == "sleep":
+            asleep = True
+        elif asleep and pose in _STAYS and not _GETS_UP.search(story.direction or ""):
+            plan.stick = StickSpec.from_dict({**plan.stick, "pose": "sleep"}).to_dict()
+        else:
+            asleep = False
+
+
+def _story_prompt(s: Scene, story: SceneStory) -> str:
+    parts = [f"{s.id} | {s.duration:.1f}s | direction: {story.direction or '(none)'}"]
+    parts += [f"{ln.speaker}: {ln.text}" for ln in story.lines]
+    if story.on_screen:
+        parts.append(f"on-screen text: {story.on_screen}")
+    return " | ".join(parts)
+
+
+def _gemini_stickman_plan(gemini: Gemini, scenes: list[Scene], script: str, screenplay: Screenplay | None = None,
+                          stories: list[SceneStory] | None = None) -> list[ScenePlan]:
+    icons = available_icons()
+    story_mode = bool(screenplay and stories and len(stories) == len(scenes))
+    by_id: dict = {}
+    batches = [scenes[i:i + BATCH] for i in range(0, len(scenes), BATCH)]
+    for b, batch in enumerate(batches):
+        lines = [f"Full script:\n{script}\n"]
+        if len(batches) > 1:
+            lines.append(f"This is part {b + 1} of {len(batches)} of a long video: plan only these scenes.")
+        if story_mode:
+            lines.append("Scenes (id | seconds | direction | dialogue | on-screen text):")
+            lines += [_story_prompt(s, stories[s.id]) for s in batch]
+        else:
+            lines.append("Scenes (id | seconds | narration):")
+            lines += [f"{s.id} | {s.duration:.1f}s | {s.text}" for s in batch]
+        data = gemini.generate_json("\n".join(lines), _stickman_schema(icons),
+                                    system=_stickman_system(icons, screenplay if story_mode else None),
+                                    temperature=0.6 if story_mode else 0.8)
+        valid = {s.id for s in batch}
+        by_id.update({item.get("id"): item for item in data.get("scenes", []) if item.get("id") in valid})
+    fallback = {p.scene_id: p for p in offline_stickman_plan(scenes, script, screenplay, stories)}
+    script_key = _name_key(script)
+    plans = []
+    for s in scenes:
+        item, fb = by_id.get(s.id), fallback[s.id]
+        if not item:
+            plans.append(fb)
+            continue
+        spec = StickSpec.from_dict({k: item.get(k) for k in ("pose", "expression", "props", "second", "second_pose",
+                                                             "second_expression", "label", "setting", "time")})
+        if story_mode:
+            spec = _cast_story(spec, stories[s.id], screenplay, clean_name(item.get("friend")))
+            plans.append(_stick_plan(s, spec, fb, script, "gemini"))
+        else:
+            plans.append(_stick_plan(s, spec, fb, script, "gemini", _valid_person(item.get("person"), script_key)))
+    if story_mode:
+        _continuity(plans, stories)
+    return plans
+
+
+def clean_name(name) -> str:
+    return " ".join(str(name or "").split())
+
+
+# Offline screenplay scenes: read the direction for a pose, a mood and props.
+_STORY_POSES = [  # (pattern, pose), first match wins
+    (r"\b(sleep|asleep|sleeping|nap|snor|bed ?time|dream)", "sleep"),
+    (r"\b(throw|throws|threw|toss|fling|smash)", "throw"),
+    (r"\b(run|runs|running|ran|chase|chases|chasing|escape|flee|rush)", "run"),
+    (r"\b(walk|walks|walking|goes to|enters)", "walk"),
+    (r"\b(dance|dances|dancing)", "dance"),
+    (r"\b(celebrat|wins|won|jump|jumps|yay)", "celebrate"),
+    (r"\b(laptop|computer|desk|typing|studies|study|work)", "sit_desk"),
+    (r"\b(wave|waves|hello|hi\b|bye)", "wave"),
+    (r"\b(think|thinks|thinking|wonder|confused|idea)", "think"),
+    (r"\b(point|points|look at|shows)", "point"),
+    (r"\b(shrug|who knows)", "shrug"),
+    (r"\b(angry|furious|mad|shout|yell)", "angry"),
+    (r"\b(shock|shocked|surprise|unexpected|scared|afraid|screams?)", "shocked"),
+    (r"\b(sad|cry|cries|crying|upset|alone)", "sad"),
+]
+_STORY_MOODS = [
+    (r"\b(peaceful|calm|sleep)", "sleepy"), (r"\b(angry|furious|mad|annoy)", "angry"),
+    (r"\b(shock|surprise|unexpected|scared|afraid|bro|why|chas)", "shocked"), (r"\b(sad|cry|upset)", "sad"),
+    (r"\b(happy|laugh|joy|win|excited|yay)", "big_smile"), (r"\b(think|wonder|idea)", "thinking"),
+]
+_STORY_ICONS = [
+    (r"\b(alarm|clock)", "alarm"), (r"\b(phone|call|mobile)", "smartphone"), (r"\b(laptop|computer)", "computer"),
+    (r"\b(money|cash|rich|salary)", "attach_money"), (r"\b(coffee|tea|chai)", "coffee"),
+    (r"\b(pizza|burger|food|eat|hungry)", "fastfood"), (r"\b(cake|birthday)", "cake"), (r"\b(car|drive)", "directions_car"),
+    (r"\b(book|study|exam)", "menu_book"), (r"\b(dog|cat|pet)", "pets"), (r"\b(home|house)", "home"),
+    (r"\b(idea)", "lightbulb"), (r"\b(love|heart|crush)", "favorite"), (r"\b(fire|burn)", "local_fire_department"),
+    (r"\b(trophy|win|won)", "emoji_events"), (r"\b(video|youtube|subscribe)", "smart_display"),
+]
+
+
+_STORY_SETTINGS = [  # (pattern, setting), first match wins
+    (r"\b(bed|bedroom|sleep|asleep|wake|wakes|woke|pillow|सो|बिस्तर)", "bedroom"),
+    (r"\b(office|boss|report|meeting|desk|laptop|work|job|salary|ऑफिस|बॉस)", "office"),
+    (r"\b(class|classroom|school|teacher|exam|homework|student|स्कूल|क्लास|टीचर)", "classroom"),
+    (r"\b(kitchen|cook|cooking|food|eat|breakfast|dinner|fridge|chai|tea|maggi|खाना|रसोई)", "kitchen"),
+    (r"\b(shop|store|market|buy|bought|shopkeeper|mall|दुकान)", "shop"),
+    (r"\b(stage|award|show|speech|audience|concert|perform)", "stage"),
+    (r"\b(video|youtube|camera|record|subscribe|stream|vlog|creator)", "studio"),
+    (r"\b(beach|sea|ocean|sand|waves)", "beach"),
+    (r"\b(park|garden|tree|grass|picnic|walk in|countryside|village|गांव)", "park"),
+    (r"\b(street|road|outside|city|traffic|bus|car|runs away|run away|chas(e|es|ed|ing))", "street"),
+    (r"\b(home|house|sofa|tv|living room|घर)", "living_room"),
+]
+
+
+def _offline_setting(story: SceneStory, previous: str) -> tuple[str, str]:
+    text = " ".join([story.direction] + [ln.text for ln in story.lines]).casefold()
+    setting = next((st for pat, st in _STORY_SETTINGS if re.search(pat, text)), previous or "plain")
+    time = "night" if re.search(r"\b(night|dark|midnight|stars|sleeping|asleep|रात)", text) else (
+        "evening" if re.search(r"\b(evening|sunset|शाम)", text) else "day")
+    return setting, time
+
+
+def _offline_story_spec(story: SceneStory, sp: Screenplay) -> StickSpec:
+    text = " ".join([story.direction] + [ln.text for ln in story.lines]).casefold()
+    direction = story.direction.casefold()
+    pose = next((p for pat, p in _STORY_POSES if re.search(pat, direction)), None)
+    pose = pose or next((p for pat, p in _STORY_POSES if re.search(pat, text)), None)
+    main_talks = any(ln.speaker == sp.main for ln in story.lines)
+    pose = pose or ("talk" if main_talks else "stand")
+    if pose in ("angry", "shocked", "sad"):  # moods, not poses of their own in the drawing set
+        pose = {"angry": "angry", "shocked": "shocked", "sad": "sad"}[pose]
+    expression = next((e for pat, e in _STORY_MOODS if re.search(pat, text)), "happy")
+    if expression == "sleepy" and pose != "sleep":
+        expression = "happy"
+    props: list[dict] = []
+    for pat, icon in _STORY_ICONS:
+        if re.search(pat, text) and len(props) < 1:
+            place = "hand"
+            motion = "shake" if re.search(r"\b(ring|rings|ringing|buzz|vibrat|beep)", text) else "none"
+            if re.search(r"\b(chase|chases|chasing|legs|after (him|her))", text):
+                place, pose = "chase", "run"
+            elif pose == "sleep" or motion == "shake":
+                place = "right"
+            elif pose in ("point", "present"):
+                place = "right"
+            props.append({"icon": icon, "place": place, "motion": motion})
+    return StickSpec(pose, expression, props)
+
+
+# Offline stickman scenes: a varied rotation; questions think, numbers get a label.
+_STICK_ROTATION = [
+    ("talk", "happy", [{"icon": "lightbulb", "place": "above"}]),
+    ("point", "smirk", [{"icon": "smart_display", "place": "right"}]),
+    ("wave", "big_smile", []),
+    ("present", "happy", [{"icon": "trending_up", "place": "right"}]),
+    ("walk", "happy", []),
+    ("shocked", "shocked", [{"icon": "bolt", "place": "above"}]),
+    ("sit_desk", "neutral", [{"icon": "computer", "place": "hand"}]),
+    ("celebrate", "big_smile", []),
+    ("shrug", "neutral", []),
+    ("run", "smirk", []),
+]
+
+
+def offline_stickman_plan(scenes: list[Scene], script: str = "", screenplay: Screenplay | None = None,
+                          stories: list[SceneStory] | None = None) -> list[ScenePlan]:
+    story_mode = bool(screenplay and stories and len(stories) == len(scenes))
+    plans = []
+    place = ""
+    for s in scenes:
+        if story_mode:
+            fb = ScenePlan(s.id, "stickman", _GENERIC_QUERIES[s.id % len(_GENERIC_QUERIES)], "",
+                           GraphicSpec("headline", headline=_short(s.text, 4) or "VOIDRUSH"))
+            spec = _offline_story_spec(stories[s.id], screenplay)
+            spec.setting, spec.time = _offline_setting(stories[s.id], place)
+            place = spec.setting
+            spec = _cast_story(spec, stories[s.id], screenplay)
+            plans.append(_stick_plan(s, spec, fb, script, "offline"))
+            if s is scenes[-1]:
+                _continuity(plans, stories)
+            continue
+        latin = [w for w in _LATIN_WORD.findall(s.text) if w.lower() not in _STOP]
+        graphic = _offline_graphic(s, latin)
+        fb = ScenePlan(s.id, "stickman", _GENERIC_QUERIES[s.id % len(_GENERIC_QUERIES)], "", graphic)
+        if graphic.template == "question":
+            spec = StickSpec("think", "thinking", [{"icon": "help", "place": "thought"}])
+        elif graphic.template == "stat":
+            spec = StickSpec("hold_up", "big_smile", [], label=graphic.number)
+        else:
+            pose, expression, props = _STICK_ROTATION[s.id % len(_STICK_ROTATION)]
+            spec = StickSpec(pose, expression, [dict(p) for p in props])
+        plans.append(_stick_plan(s, spec, fb, script or s.text, "offline"))
+    return plans
 
 
 # ---------- offline plan ----------

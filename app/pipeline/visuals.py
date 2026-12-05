@@ -5,6 +5,7 @@
     stock_video → stock video* → free photo → graphic
     ai_image    → AI image** → free photo → graphic
     graphic     → graphic (always works, offline)
+    stickman    → a code-drawn stick-figure scene (always works, offline)
 
  * only if Pexels/Pixabay keys are set   ** only if AI images per video > 0
 """
@@ -15,7 +16,7 @@ import logging
 import random
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import httpx
@@ -36,13 +37,14 @@ log = logging.getLogger(__name__)
 @dataclass
 class SceneAsset:
     scene_id: int
-    kind: str  # "video" | "image" | "graphic"
+    kind: str  # "video" | "image" | "graphic" | "stickman"
     path: str | None
     graphic: GraphicSpec
     source: str  # "upload", "openverse", "pexels", "pixabay", "pollinations", "graphic"
     credit: str = ""  # where the media came from
     note: str = ""  # why a fallback was used
     clip_start: float | None = None  # for video uploads used in several scenes: where in the clip this scene starts
+    stick: dict = field(default_factory=dict)  # StickSpec of a "stickman" scene
 
     @property
     def headline(self) -> str:
@@ -188,6 +190,9 @@ class VisualResolver:
     def _graphic(self, plan: ScenePlan, scene: Scene) -> SceneAsset:
         return SceneAsset(plan.scene_id, "graphic", None, plan.graphic, "graphic")
 
+    def _stickman(self, plan: ScenePlan, scene: Scene) -> SceneAsset:
+        return SceneAsset(plan.scene_id, "stickman", None, plan.graphic, "stickman", stick=plan.stick)
+
     # ----- resolution -----
     CHAINS = {
         "upload": ["upload", "photo", "graphic"],
@@ -195,11 +200,12 @@ class VisualResolver:
         "stock_video": ["stock", "photo", "graphic"],
         "ai_image": ["ai", "photo", "graphic"],
         "graphic": ["graphic"],
+        "stickman": ["stickman"],
     }
 
     def resolve(self, plan: ScenePlan, scene: Scene) -> SceneAsset:
         steps = {"upload": self._upload, "photo": self._photo, "stock": self._stock, "ai": self._ai,
-                 "graphic": self._graphic}
+                 "graphic": self._graphic, "stickman": self._stickman}
         failures = []
         for step in self.CHAINS.get(plan.visual, ["photo", "graphic"]):
             if step == "stock" and not self.stock:

@@ -12,6 +12,7 @@ from app.pipeline.visuals import SceneAsset
 from app.render.background import MotionBackdrop
 from app.render.graphics import Card, make_card
 from app.render.media_frames import ClipReader, photo_source
+from app.render.stickman import StickScene, StickSpec
 
 CARD_DESIGN = (1080, 1920)  # graphic cards are designed for this canvas
 CARD_SHIFT = 190  # landscape: design rows 190..1270 fill the 1080-px frame, so card content (design y ≈ 200–1000)
@@ -71,7 +72,7 @@ class SceneTrack:
         self.black = Image.new("RGB", size, (0, 0, 0))
         self._index = -1
         self._source = None
-        self._cards: dict[int, object] = {}  # graphic cards built early (for sound-effect timing), reused
+        self._cards: dict[int, object] = {}  # graphic cards / stickman scenes built early (sound-effect timing)
 
     def _card(self, scene: Scene):
         if scene.id not in self._cards:
@@ -83,17 +84,27 @@ class SceneTrack:
                 self._cards[scene.id] = make_card(graphic, self.size, self.backdrop, scene.duration)
         return self._cards[scene.id]
 
+    def _stick(self, scene: Scene) -> StickScene:
+        if scene.id not in self._cards:
+            spec = StickSpec.from_dict(self.assets[scene.id].stick)
+            self._cards[scene.id] = StickScene(spec, self.size, scene.duration, seed=scene.id)
+        return self._cards[scene.id]
+
     def graphic_events(self) -> list[tuple[float, str]]:
-        """Sound-effect moments from all graphic scenes, in content time."""
+        """Sound-effect moments from all graphic and stickman scenes, in content time."""
         out = []
         for scene in self.scenes:
-            if self.assets[scene.id].kind == "graphic":
-                out += [(scene.start + t, kind) for t, kind in self._card(scene).events() if t < scene.duration]
+            kind = self.assets[scene.id].kind
+            if kind in ("graphic", "stickman"):
+                source = self._card(scene) if kind == "graphic" else self._stick(scene)
+                out += [(scene.start + t, k) for t, k in source.events() if t < scene.duration]
         return out
 
     def _open(self, i: int, t_local: float = 0.0):
         scene = self.scenes[i]
         asset = self.assets[scene.id]
+        if asset.kind == "stickman":
+            return self._stick(scene)
         if asset.kind == "video" and asset.path:
             return ClipReader(Path(asset.path), self.size, self.fps, scene.duration, start_at=t_local,
                               clip_start=asset.clip_start)
@@ -115,7 +126,7 @@ class SceneTrack:
             self._source = self._open(i, max(0.0, t - self.scenes[i].start))
         scene = self.scenes[i]
         frame = self._source.frame(t - scene.start)
-        if self.assets[scene.id].kind != "graphic":
+        if self.assets[scene.id].kind not in ("graphic", "stickman"):  # drawings stay as drawn
             frame = Image.composite(self.black, frame, self.shade)  # new image; safe to draw captions on
         return frame
 

@@ -20,7 +20,7 @@ from app.services import youtube
 from app.brand import theme
 from app.config import get_settings
 from app.doctor import online_service_checks, run_checks
-from app.pipeline.planner import IMAGE_EXTS, VIDEO_EXTS
+from app.pipeline.planner import IMAGE_EXTS, VIDEO_EXTS, VISUAL_STYLES
 from app.pipeline.posting import LANGUAGES
 from app.pipeline.tts import VOICES
 
@@ -73,7 +73,7 @@ def _defaults() -> dict:
     s = get_settings()
     b, a = theme().get("branding", {}), theme().get("audio", {})
     return {
-        "script": "", "video_format": "short", "uploads": [],
+        "script": "", "video_format": "short", "uploads": [], "visual_style": "cinematic",
         "voice": s.default_voice, "voice_speed": s.voice_speed, "caption_script": s.default_caption_script,
         "post_language": s.default_post_language,
         "options": {"intro": b.get("intro", True), "outro": b.get("outro", True), "music": a.get("music", True),
@@ -104,8 +104,9 @@ def _prefill(v: library.Video) -> dict:
     req = _read_json(v.folder / "request.json") or {}
     used = {"voice": meta.get("voice"), "voice_speed": meta.get("voice_speed"),
             "caption_script": meta.get("caption_script"), "post_language": meta.get("post_language"),
-            "video_format": meta.get("format") or v.format}
-    asked = {k: req.get(k) for k in ("voice", "voice_speed", "caption_script", "post_language", "video_format")}
+            "video_format": meta.get("format") or v.format, "visual_style": meta.get("visual_style") or v.style}
+    asked = {k: req.get(k) for k in ("voice", "voice_speed", "caption_script", "post_language", "video_format",
+                                     "visual_style")}
     for source in (used, asked):
         d.update({k: val for k, val in source.items() if val not in (None, "")})
     d["options"] = {**d["options"], **(meta.get("options") or {}), **(req.get("options") or {})}
@@ -121,16 +122,27 @@ def _prefill(v: library.Video) -> dict:
 
 # ---------- pages ----------
 
-@app.get("/", response_class=HTMLResponse)
-def generate_page(request: Request, source_id: str | None = Query(None, alias="from")):
-    """The Generate page; with ?from=<video id> it is pre-filled from that video (Make again)."""
+def _make_page(request: Request, style: str, source_id: str | None) -> HTMLResponse:
     s = get_settings()
     source = library.get(source_id) if source_id else None
     defaults = _prefill(source) if source else _defaults()
-    return _page(request, "generate.html", "generate", width=860, voices=VOICES, languages=LANGUAGES, defaults=defaults,
-                 source=source.to_dict() if source else None,
+    page = "stickman" if style == "stickman" else "generate"
+    return _page(request, "generate.html", page, width=860, voices=VOICES, languages=LANGUAGES, defaults=defaults,
+                 source=source.to_dict() if source else None, style=style,
                  max_chars=MAX_SCRIPT_CHARS, max_uploads=MAX_UPLOADS, has_gemini=bool(s.gemini_api_key),
                  accept=",".join(sorted(IMAGE_EXTS | VIDEO_EXTS)))
+
+
+@app.get("/", response_class=HTMLResponse)
+def generate_page(request: Request, source_id: str | None = Query(None, alias="from")):
+    """The Generate page; with ?from=<video id> it is pre-filled from that video (Make again)."""
+    return _make_page(request, "cinematic", source_id)
+
+
+@app.get("/stickman", response_class=HTMLResponse)
+def stickman_page(request: Request, source_id: str | None = Query(None, alias="from")):
+    """The Stickman tab: every scene drawn as a stick-figure cartoon. ?from=<video id> = Make again."""
+    return _make_page(request, "stickman", source_id)
 
 
 @app.get("/library", response_class=HTMLResponse)
@@ -283,6 +295,7 @@ async def create_video(
     options: str = Form("{}"),
     video_format: str = Form("short"),
     voice_speed: int | None = Form(None),
+    visual_style: str = Form("cinematic"),
     reuse_from: str = Form(""),
     keep_uploads: str = Form("[]"),
     media: list[UploadFile] = File(default_factory=list),
@@ -302,6 +315,8 @@ async def create_video(
         return JSONResponse({"error": "Unknown format."}, status_code=400)
     if voice_speed is not None and not -50 <= voice_speed <= 100:
         return JSONResponse({"error": "Voice speed must be between -50 and 100."}, status_code=400)
+    if visual_style not in VISUAL_STYLES:
+        return JSONResponse({"error": "Unknown visual style."}, status_code=400)
     try:
         opts = {k: bool(v) for k, v in json.loads(options or "{}").items() if k in OPTION_KEYS}
     except (json.JSONDecodeError, AttributeError):
@@ -319,6 +334,9 @@ async def create_video(
             return JSONResponse({"error": "Invalid list of kept files."}, status_code=400)
         kept = [previous.folder / "uploads" / u["name"] for u in _existing_uploads(previous.folder)
                 if u["name"] in wanted]
+    if visual_style == "stickman" and (files or kept):
+        return JSONResponse({"error": "Stickman videos are drawn scene by scene, so they can't use your own "
+                                      "clips or images."}, status_code=400)
     if len(files) + len(kept) > MAX_UPLOADS:
         return JSONResponse({"error": f"Too many files (max {MAX_UPLOADS})."}, status_code=400)
 
@@ -352,8 +370,9 @@ async def create_video(
         return JSONResponse({"error": str(e)}, status_code=400)
 
     jobs.JobRequest(script=script, voice=voice or None, caption_script=caption_script, post_language=post_language,
-                    options=opts, uploads=saved, video_format=video_format, voice_speed=voice_speed).save(folder)
-    library.create(video_id, video_format=video_format)
+                    options=opts, uploads=saved, video_format=video_format, voice_speed=voice_speed,
+                    visual_style=visual_style).save(folder)
+    library.create(video_id, video_format=video_format, style=visual_style)
     jobs.submit(video_id)
     return {"id": video_id, "url": f"/videos/{video_id}"}
 
@@ -414,9 +433,10 @@ def youtube_post_page(request: Request, video_id: str):
         return RedirectResponse(f"/videos/{video_id}" if v else "/library", status_code=303)
     meta = _read_json(v.folder / "meta.json") or {}
     posting = _read_json(v.folder / "posting.json") or {}
-    used_ai = (meta.get("visual_sources") or {}).get("pollinations", 0) > 0
+    cartoon = meta.get("visual_style") == "stickman"
+    used_ai = (meta.get("visual_sources") or {}).get("pollinations", 0) > 0 and not cartoon
     return _page(request, "youtube_post.html", "library", width=900, video=v.to_dict(), posting=posting,
-                 categories=youtube_posts.CATEGORIES, used_ai_images=used_ai,
+                 categories=youtube_posts.CATEGORIES, used_ai_images=used_ai, cartoon=cartoon,
                  has_thumbnail=(v.folder / "thumbnail.jpg").exists(), has_srt=(v.folder / "captions.srt").exists(),
                  yt=youtube.status(_host(request)), previous=youtube_posts.summary(youtube_posts.already_posted(video_id)))
 

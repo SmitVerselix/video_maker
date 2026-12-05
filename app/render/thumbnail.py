@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from app.brand import color, font_path
 from app.pipeline.captions import _round_dilate
 from app.render.background import MotionBackdrop
-from app.render.branding import wordmark
+from app.render.branding import on_light, wordmark
 from app.render.graphics import fit_lines
 from app.render.media_frames import brand_grade
 from app.render.text import render_line
@@ -22,13 +22,15 @@ from app.render.text import render_line
 FONT = "Poppins-Black.ttf"
 
 
-def _background(size: tuple[int, int], photo: Path | None, grade: bool) -> Image.Image:
+def _background(size: tuple[int, int], photo: Path | None, grade: bool, dim: bool = True) -> Image.Image:
     if photo is not None:
         try:
             with Image.open(photo) as im:
                 img = ImageOps.fit(ImageOps.exif_transpose(im).convert("RGB"), size, Image.LANCZOS)
             if grade:
                 img = brand_grade(img)
+            if not dim:  # a drawing on white paper: keep it bright and clean
+                return img
             img = Image.blend(img, Image.new("RGB", size), 0.3)
         except OSError:
             img = MotionBackdrop(size).frame(2.0)
@@ -86,18 +88,22 @@ def make_thumbnail(
     photo: Path | None = None,
     grade: bool = True,
     size: tuple[int, int] = (1080, 1920),
+    dim: bool = True,
 ) -> tuple[Path, Path]:
-    """Write thumbnail.png and thumbnail.jpg into ``out_dir``; returns (png, jpg)."""
+    """Write thumbnail.png and thumbnail.jpg into ``out_dir``; returns (png, jpg).
+    ``dim``: darken the photo for contrast (off for stickman drawings on white)."""
     w, h = size
     landscape = w > h
-    img = _background(size, photo, grade)
+    img = _background(size, photo, grade, dim)
 
     if landscape:  # 16:9 (1280×720): text is sized from the height
         logo = wordmark(round(h * 0.075))
+        logo = logo if dim else on_light(wordmark(round(h * 0.075), glow=False))
         img.paste(logo, ((w - logo.width) // 2, round(h * 0.07)), logo)
         start, smallest, max_lines, center = round(h * 0.2), round(h * 0.1), 2, 0.55
     else:  # 9:16: keep everything inside the central 4:5 area the feeds show
         logo = wordmark(round(h * 0.045))
+        logo = logo if dim else on_light(wordmark(round(h * 0.045), glow=False))
         img.paste(logo, ((w - logo.width) // 2, round(h * 0.2)), logo)
         start, smallest, max_lines, center = round(w * 0.17), round(w * 0.08), 3, 0.5
 

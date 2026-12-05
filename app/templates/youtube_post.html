@@ -116,7 +116,8 @@
           <label class="choice"><input type="radio" name="ai" value="no"><span>No</span></label>
           <label class="choice"><input type="radio" name="ai" value="yes"><span>Yes</span></label>
         </div>
-        <div class="hint">{% if used_ai_images %}This video uses AI-generated images: <b>Yes</b> is advised.
+        <div class="hint">{% if cartoon %}Stick-figure cartoons, the narrator voice and code-made music aren't realistic, so <b>No</b> is typical. Choose Yes if it shows realistic AI footage of real people, places or events.
+          {% elif used_ai_images %}This video uses AI-generated images: <b>Yes</b> is advised.
           {% else %}No AI images here: the narrator voice, free photos and code-made graphics and music usually mean <b>No</b>. Choose Yes if it shows realistic AI footage of real people, places or events.{% endif %}</div>
       </div>
       <div class="toggles">

@@ -161,9 +161,13 @@ def chapters_text(chapters: list[dict]) -> str:
     return "\n".join(f"{_stamp(c['start'])} {c['title']}" for c in chapters)
 
 
-def checklist(language: str, used_ai_images: bool, video_format: str = "short", duration: float = 0.0) -> list[str]:
+def checklist(language: str, used_ai_images: bool, video_format: str = "short", duration: float = 0.0,
+              cartoon: bool = False) -> list[str]:
     cfg = theme().get("posting", {})
-    ai = ("AI use (altered or synthetic content): **Yes**, because this video contains AI-generated images of "
+    ai = ("AI use (altered or synthetic content): **No** is typical for this video: stick-figure cartoons, a "
+          "synthetic narrator voice and code-made music aren't realistic depictions of real people or events. "
+          "Choose Yes if you add realistic AI footage of real people, places or events." if cartoon else
+          "AI use (altered or synthetic content): **Yes**, because this video contains AI-generated images of "
           "realistic scenes." if used_ai_images else
           "AI use (altered or synthetic content): **No** is typical for this video: a synthetic narrator "
           "voice, free photos, code-made graphics and music aren't realistic depictions of real people or events. "
@@ -318,7 +322,8 @@ def _enforce_language(data: dict, language: str) -> dict:
 
 def make_posting_kit(script: str, language: str = "hinglish", gemini: Gemini | None = None,
                      used_ai_images: bool = False, video_format: str = "short",
-                     chapter_segments: list[tuple[float, str, str]] | None = None, duration: float = 0.0) -> PostingKit:
+                     chapter_segments: list[tuple[float, str, str]] | None = None, duration: float = 0.0,
+                     cartoon: bool = False) -> PostingKit:
     """``chapter_segments``: (start seconds, narration text, fallback title) per chapter, long videos only."""
     if language not in LANGUAGES:
         raise ValueError(f"language must be one of {list(LANGUAGES)}")
@@ -368,7 +373,7 @@ def make_posting_kit(script: str, language: str = "hinglish", gemini: Gemini | N
         description=_finish_description(str(data.get("description") or fallback["description"]), hashtags, chapters),
         hashtags=hashtags, tags=tags, pinned_comment=pinned, instagram_caption=caption,
         thumbnail_top=top, thumbnail_highlight=highlight, source=source,
-        checklist=checklist(language, used_ai_images, video_format, duration),
+        checklist=checklist(language, used_ai_images, video_format, duration, cartoon),
         video_format=video_format, chapters=chapters,
     )
 

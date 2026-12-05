@@ -127,7 +127,7 @@ def test_voice_retries_then_gives_a_clear_error(monkeypatch, tmp_path):
 
     calls = []
 
-    async def flaky(text, out_path, voice, rate):
+    async def flaky(text, out_path, voice, rate, pitch="+0Hz"):
         calls.append(1)
         if len(calls) < 3:
             raise ConnectionError("reset")

@@ -62,7 +62,7 @@
   let state = {{ video | tojson }};
   const STAGES = [
     ["voice", "Recording the voiceover"], ["captions", "Timing the captions"], ["planning", "Planning the visuals"],
-    ["visuals", "Finding photos & building graphics"], ["audio", "Making music & sound effects"],
+    ["visuals", state.style === "stickman" ? "Drawing the stickman scenes" : "Finding photos & building graphics"], ["audio", "Making music & sound effects"],
     ["render", "Rendering the video"],
   ];
   const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
@@ -90,7 +90,8 @@
     }
     if (state.status === "done" || state.status === "failed") {
       // Make again opens the Generate page pre-filled with this video's script and settings, ready to edit
-      const edit = el("a", { className: "btn secondary", href: `/?from=${encodeURIComponent(VIDEO_ID)}`,
+      const makePage = state.style === "stickman" ? "/stickman" : "/";
+      const edit = el("a", { className: "btn secondary", href: `${makePage}?from=${encodeURIComponent(VIDEO_ID)}`,
                              textContent: state.status === "failed" ? "Edit & try again" : "Make again" });
       box.append(edit);
       if (state.status === "failed") {  // one click, same settings
@@ -239,7 +240,7 @@
     document.getElementById("title").textContent = state.title || "New video";
     const secs = Math.round(state.duration || 0);
     const d = (secs ? (secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} · ` : `${secs} s · `) : "")
-      + (state.format === "long" ? "Long video 16:9 · " : "Short 9:16 · ");
+      + (state.format === "long" ? "Long video 16:9 · " : "Short 9:16 · ") + (state.style === "stickman" ? "Stickman · " : "");
     document.getElementById("sub").textContent = `${d}${new Date(state.created).toLocaleString()}`;
   }
 

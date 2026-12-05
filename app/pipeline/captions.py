@@ -36,6 +36,9 @@ def group_words(words: list[CaptionWord], max_words: int | None = None) -> list[
     groups: list[list[CaptionWord]] = []
     current: list[CaptionWord] = []
     for i, w in enumerate(words):
+        if current and not _fits([x.text for x in current] + [w.text], cfg):
+            groups.append(current)  # long (e.g. English) words: never wider than two caption lines
+            current = []
         current.append(w)
         nxt = words[i + 1] if i + 1 < len(words) else None
         pause = nxt is not None and nxt.start - w.end >= _PAUSE_BREAK
@@ -60,6 +63,11 @@ def _line_width(texts: list[str], cfg: dict) -> int:
     f = font_path(cfg["font"])
     space = measure(" ", cfg["size"], f)
     return sum(measure(t, cfg["size"], f) for t in texts) + space * (len(texts) - 1)
+
+
+def _fits(texts: list[str], cfg: dict) -> bool:
+    """Whether these words fit on at most two lines of max_width."""
+    return all(_line_width([texts[i] for i in line], cfg) <= cfg["max_width"] for line in _wrap(texts, cfg))
 
 
 def _wrap(texts: list[str], cfg: dict) -> list[list[int]]:
@@ -121,6 +129,9 @@ class CaptionRenderer:
             s = 0.85 + 0.15 * (1 - (1 - p) ** 3)
             img = img.resize((max(1, round(img.width * s)), max(1, round(img.height * s))), Image.BILINEAR)
 
+        if img.width > self.frame_w * 0.96:  # a single very long word
+            k = self.frame_w * 0.96 / img.width
+            img = img.resize((round(img.width * k), round(img.height * k)), Image.BILINEAR)
         x = (self.frame_w - img.width) // 2
         y = self.cfg["center_y"] - img.height // 2
         frame.paste(img, (x, y), img)

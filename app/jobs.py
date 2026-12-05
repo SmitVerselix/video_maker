@@ -26,6 +26,7 @@ class JobRequest:
     uploads: list[str] = field(default_factory=list)  # file names inside <folder>/uploads/
     video_format: str = "short"
     voice_speed: int | None = None
+    visual_style: str = "cinematic"  # "stickman" for videos made on the Stickman tab
 
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -72,7 +73,7 @@ def retry(video_id: str) -> str:
     if (old.folder / "uploads").exists():
         shutil.copytree(old.folder / "uploads", new_folder / "uploads")
     req.save(new_folder)
-    library.create(new_id, video_format=req.video_format)
+    library.create(new_id, video_format=req.video_format, style=req.visual_style)
     submit(new_id)
     return new_id
 
@@ -121,7 +122,8 @@ def run_job(video_id: str) -> None:
         result = make_short(
             req.script, voice=req.voice, out_dir=folder, on_stage=on_stage, caption_script=req.caption_script,
             uploads=[u for u in uploads if u.exists()], options=VideoOptions.from_theme(**req.options),
-            post_language=req.post_language, video_format=req.video_format, voice_speed=req.voice_speed)
+            post_language=req.post_language, video_format=req.video_format, voice_speed=req.voice_speed,
+            visual_style=req.visual_style)
     except Exception as e:  # noqa: BLE001 - report every failure to the user
         log.exception("Video %s failed", video_id)
         library.update(video_id, status="failed", error=_friendly(e))

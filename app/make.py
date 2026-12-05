@@ -30,12 +30,17 @@ def main() -> int:
                     help="voice speed: 0 = Edge default, 15 = natural (default from Settings), 25 = fast")
     ap.add_argument("--format", choices=["short", "long"], default="short",
                     help="short = 1080×1920 YouTube Short; long = 1920×1080 video with subtitles + .srt")
+    ap.add_argument("--style", choices=["cinematic", "stickman"], default="cinematic",
+                    help="cinematic = photos + motion graphics; stickman = every scene an animated stick-figure "
+                         "cartoon drawn in code")
     ap.add_argument("--post-language", choices=["hinglish", "hindi", "mixed"],
                     help="language of the title/description/etc. (default from theme.json)")
     for flag, what in (("intro", "1 s logo intro"), ("outro", "follow end card"), ("music", "background music"),
                        ("sfx", "sound effects"), ("watermark", "corner logo"), ("progress", "progress bar")):
         ap.add_argument(f"--no-{flag}", action="store_true", help=f"leave out the {what}")
     args = ap.parse_args()
+    if args.style == "stickman" and args.media:
+        ap.error("--media can't be used with --style stickman (every scene is a drawing)")
     for m in args.media:
         if not m.is_file():
             ap.error(f"media file not found: {m}")
@@ -62,7 +67,8 @@ def main() -> int:
     result = make_short(text, voice=args.voice, out_dir=args.out, on_stage=on_stage,
                         caption_script=args.captions or get_settings().default_caption_script,
                         uploads=args.media, options=options,
-                        post_language=args.post_language, video_format=args.format, voice_speed=args.speed)
+                        post_language=args.post_language, video_format=args.format, voice_speed=args.speed,
+                        visual_style=args.style)
     sources: dict[str, int] = {}
     for a in result.assets:
         sources[a.source] = sources.get(a.source, 0) + 1

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageStat
 
 from app.brand import color, font_path, theme
 from app.config import ASSETS_DIR
@@ -64,11 +64,25 @@ class Watermark:
     def __init__(self, size: tuple[int, int]):
         cfg = _brand()
         self.img = faded(wordmark(cfg.get("watermark_height", 44), glow=False), cfg.get("watermark_opacity", 0.75))
+        self.dark = on_light(self.img)
         landscape = size[0] > size[1]
         self.pos = (cfg.get("watermark_x", 48), 44 if landscape else cfg.get("watermark_y", 96))
+        self.box = (*self.pos, self.pos[0] + self.img.width, self.pos[1] + self.img.height)
 
     def draw(self, frame: Image.Image) -> None:
-        frame.paste(self.img, self.pos, self.img)
+        # Over a bright background (stickman paper, a sunny photo) the white part of the logo would vanish.
+        bright = ImageStat.Stat(frame.crop(self.box).convert("L")).mean[0] > 170
+        img = self.dark if bright else self.img
+        frame.paste(img, self.pos, img)
+
+
+def on_light(logo: Image.Image) -> Image.Image:
+    """The logo for bright backgrounds: its white/light parts become near-black, colours stay."""
+    r, g, b, a = logo.split()
+    light = Image.merge("RGB", (r, g, b)).convert("L").point(lambda v: 255 if v > 200 else 0)
+    out = logo.copy()
+    out.paste((24, 24, 24, 255), (0, 0), Image.composite(a, Image.new("L", logo.size, 0), light))
+    return out
 
 
 class ProgressBar:

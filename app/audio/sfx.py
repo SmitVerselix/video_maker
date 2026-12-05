@@ -1,4 +1,4 @@
-"""Sound effects synthesized in code: whoosh, impact, pop, riser. Original, so no licensing issues."""
+"""Sound effects synthesized in code: whoosh, impact, pop, riser, ring. Original, so no licensing issues."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 
 from app.audio.synth import SR, _decay, _t
 
-KINDS = ("whoosh", "impact", "pop", "riser")
+KINDS = ("whoosh", "impact", "pop", "riser", "ring")
 
 
 def _lowpass_sweep(x: np.ndarray, cutoff_hz: np.ndarray) -> np.ndarray:
@@ -76,12 +76,22 @@ def riser() -> np.ndarray:
     return _norm(x).astype(np.float32)
 
 
+@lru_cache(maxsize=1)
+def ring() -> np.ndarray:
+    """An old alarm-clock bell: a hammer striking a metal bell about 18 times a second."""
+    t = _t(0.6)
+    strikes = (t * 18) % 1.0  # time since the last strike, in strike periods
+    env = np.exp(-strikes * 6) * np.minimum(1, (0.6 - t) / 0.05)
+    bell = np.sin(2 * np.pi * 2350 * t) + 0.6 * np.sin(2 * np.pi * 3720 * t) + 0.3 * np.sin(2 * np.pi * 5400 * t)
+    return _norm(bell * env, 0.7).astype(np.float32)
+
+
 def sound(kind: str, variant: int = 0) -> np.ndarray:
     if kind == "whoosh":
         return whoosh(variant % 3)
-    return {"impact": impact, "pop": pop, "riser": riser}[kind]()
+    return {"impact": impact, "pop": pop, "riser": riser, "ring": ring}[kind]()
 
 
 def lead_in(kind: str) -> float:
     """How long before the moment the sound should start (a riser ends exactly on the moment)."""
-    return {"whoosh": 0.3, "riser": 1.4, "impact": 0.0, "pop": 0.0}[kind]
+    return {"whoosh": 0.3, "riser": 1.4, "impact": 0.0, "pop": 0.0, "ring": 0.0}[kind]

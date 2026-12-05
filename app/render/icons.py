@@ -21,6 +21,11 @@ ICONS = [
     "history", "explore", "science", "auto_awesome", "workspace_premium", "military_tech", "celebration",
     "warning", "new_releases", "subscriptions", "movie", "person", "sports_soccer", "school", "savings",
     "handshake", "query_stats", "notifications_active",
+    # everyday objects for stickman stories
+    "alarm", "bed", "bedtime", "coffee", "home", "pets", "fastfood", "cake", "flight", "directions_car",
+    "menu_book", "shopping_cart", "umbrella", "wb_sunny", "nightlight", "water_drop", "sports_basketball",
+    "phone_in_talk", "card_giftcard", "key", "restaurant", "local_pizza", "icecream", "mood_bad", "pool",
+    "beach_access", "park", "wifi", "battery_alert",
 ]
 
 

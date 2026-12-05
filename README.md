@@ -13,6 +13,30 @@ Run `./run.sh` (Windows: `run.bat`). The app opens at http://127.0.0.1:8000:
 3. **Library**: every video with its thumbnail. Filter by *Not posted* / *Posted*, search titles, **Make again** or **Delete**.
 4. **Settings**: API keys and defaults (voice, caption style, title language).
 
+## Make a Stickman video
+
+The **Stickman** tab (next to Generate) makes the same kind of video, but every scene is an animated stick-figure cartoon instead of photos and motion graphics. The same character acts out the story: Gemini picks a pose for each scene (waving, pointing, thinking, celebrating, running, sitting at a desk, holding a trophy up…), a facial expression, up to two props (a phone, money, a trophy, a question mark in a thought bubble…), sometimes a friend or a cheering crowd, and a big highlighted label for key numbers. Without Gemini a simple varied plan is used.
+
+The drawings are made in code on your computer: free, no extra keys, no waiting on an image service, and about as fast as a normal Short. Voice, captions, music, sound effects, branding, the posting kit, the Library, YouTube posting and **Make again** work as usual. Your own clips and images aren't used on this tab.
+
+**Screenplays, in any format.** Besides a normal voiceover, the Stickman tab understands scripts with scenes, actions, a narrator and characters talking, however they're written: `Scene 1: …` headings, `Rahul: …` or `Rahul - …` lines, `[actions in brackets]`, `(parentheticals)`, `Narrator:` / `सूत्रधार:`, `Text:` lines, emojis, Hindi, Hinglish or English. For example:
+
+```
+Scene 1: Stickman is sleeping peacefully.
+🎙️ Narrator: "Every morning, Stickman promises to wake up early!"
+Scene 2: Alarm rings loudly.
+Stickman: "Just 5 more minutes..."
+Scene 3: His alarm clock grows legs and starts chasing him!
+Stickman: "BRO! WHY IS MY ALARM ANGRY?!"
+Text: "Never disrespect your alarm! 😂"
+```
+
+Gemini reads the script (a rule-based reader takes over without it) into scenes: the **directions** are drawn, never spoken (sleeping in bed, an alarm ringing, throwing it, the alarm running after him on little legs…); the **spoken lines** are voiced, each character in their own voice (the narrator keeps your chosen voice; English scripts use Indian English voices; objects sound higher), and whoever speaks moves their mouth; **`Text:`** lines appear as big on-screen text. Each scene lasts as long as its lines. A person who talks or is named in a scene appears next to the hero, and every character keeps a look (hair, cap or glasses).
+
+**Backgrounds.** Every scene is set somewhere: a bedroom, living room, kitchen, office, classroom, shop, creator studio, stage, street, park or beach, by day, in the evening or at night, or plain paper for abstract points. Gemini picks the place from the directions and from what the characters say ("wake up" is the bedroom, an exam is the classroom), and keeps it until the story moves on. The backgrounds are painted in code in soft colours, and the figures get white faces and a thin white edge, so they always stand out. `screenplay.json` in the output folder shows how the script was read, the voices and the timing.
+
+From the command line: `.venv/bin/python -m app.make --file script.txt --style stickman` (works with `--format long` too).
+
 ### Command line (optional)
 
 ```bash
@@ -28,6 +52,7 @@ Videos made from the command line show up in the Library the next time the app s
 | `--captions devanagari` / `roman` | Captions as written, or Roman Hinglish ("kaise bana?") |
 | `--media FILE ...` | Your own images/clips; each goes into the scene it fits best |
 | `--voice` | `hi-IN-MadhurNeural` (default) or `hi-IN-SwaraNeural` |
+| `--style cinematic` / `stickman` | Photos + motion graphics, or animated stick-figure cartoons (same as the Stickman tab) |
 | `--format short` / `long` | 1080×1920 Short, or 1920×1080 video with subtitles, `captions.srt` and chapters |
 | `--post-language hinglish` / `hindi` / `mixed` | Language of the title, description, comment, Instagram caption and thumbnail |
 | `--no-intro`, `--no-outro`, `--no-music`, `--no-sfx`, `--no-watermark`, `--no-progress` | Leave out that element for this video |
